@@ -10,6 +10,7 @@ AUCTION HOUSE PRICES (one of these, or the Buy view says "no auction prices")
   - Auctionator: fallback, prices from your own scans at the auction house.
 
 STAT WEIGHTS ("is it better than what I wear")
+  - Pawn (your own scales, for example set from WoWSims): used by default when installed. Pick the scale in the Weights window.
   - RestedXP Guides (the free version is enough): its speedrunner stat weights per class/spec/level.
   - Without it: built-in estimates for each class and spec (less tuned).
 

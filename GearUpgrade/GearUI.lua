@@ -579,6 +579,132 @@ ticker:SetScript("OnUpdate", function(_, dt)
     local scanning = (R.GearScan and R.GearScan.state == "scanning") or (db().gearMode == "60" and R.Prep and R.Prep.state == "scanning")
     if scanning then pcall(renderGear) end
 end)
+
+-- ------------------------------------------------------------ weights window ---
+-- where "is it better" comes from: your Pawn scale, RestedXP, the built-in estimates, or numbers you type
+local WW
+local CUSTOM_STATS = {
+    { "ITEM_MOD_STRENGTH_SHORT", "Strength" }, { "ITEM_MOD_AGILITY_SHORT", "Agility" }, { "ITEM_MOD_STAMINA_SHORT", "Stamina" },
+    { "ITEM_MOD_INTELLECT_SHORT", "Intellect" }, { "ITEM_MOD_SPIRIT_SHORT", "Spirit" }, { "RESISTANCE0_NAME", "Armor" },
+    { "ITEM_MOD_DAMAGE_PER_SECOND_SHORT", "Weapon DPS" }, { "ITEM_MOD_ATTACK_POWER_SHORT", "Attack power" },
+    { "ITEM_MOD_CRIT_RATING_SHORT", "Crit %" }, { "ITEM_MOD_HIT_RATING_SHORT", "Hit %" },
+    { "STAT_SPELLDAMAGE", "Spell damage" }, { "ITEM_MOD_SPELL_HEALING_DONE", "Healing" }, { "ITEM_MOD_POWER_REGEN0_SHORT", "Mana per 5" },
+}
+local SOURCES = {
+    { "pawn", "Pawn", "Use one of your Pawn scales (set its numbers in Pawn, for example from WoWSims)" },
+    { "auto", "RestedXP", "RestedXP's stat weights for your class, spec and level (built-in estimates if RestedXP isn't installed)" },
+    { "builtin", "Built-in", "GearUpgrade's own rough estimates for your class and spec" },
+    { "custom", "Custom", "Your own numbers, typed below (a stat worth 1 = one point of that stat)" },
+}
+local function buildWeights()
+    WW = CreateFrame("Frame", "GearUpgradeWeights", UIParent, "BackdropTemplate")
+    WW:SetSize(300, 340)
+    WW:SetPoint("CENTER", 220, 0)
+    WW:SetFrameStrata("DIALOG")
+    WW:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+                     edgeSize = 14, insets = { left = 3, right = 3, top = 3, bottom = 3 } })
+    WW:SetBackdropColor(0.06, 0.06, 0.09, 0.98)
+    WW:SetBackdropBorderColor(BORDER[1], BORDER[2], BORDER[3], 1)
+    WW:EnableMouse(true) WW:SetMovable(true) WW:SetClampedToScreen(true)
+    WW:RegisterForDrag("LeftButton")
+    WW:SetScript("OnDragStart", WW.StartMoving) WW:SetScript("OnDragStop", WW.StopMovingOrSizing)
+    if UISpecialFrames then tinsert(UISpecialFrames, "GearUpgradeWeights") end
+    local t = WW:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    t:SetPoint("TOPLEFT", 12, -10) t:SetText("Stat weights")
+    CreateFrame("Button", nil, WW, "UIPanelCloseButton"):SetPoint("TOPRIGHT", -2, -2)
+    WW.btns = {}
+    for i, s in ipairs(SOURCES) do
+        local b = CreateFrame("Button", nil, WW, "UIPanelButtonTemplate")
+        b:SetSize(66, 20)
+        b:SetPoint("TOPLEFT", 10 + (i - 1) * 70, -32)
+        b:SetText(s[2])
+        b:SetScript("OnClick", function() db().weightSource = s[1] R.WeightsChanged() R.RefreshWeights() end)
+        b:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_BOTTOM") GameTooltip:AddLine(s[2]) GameTooltip:AddLine(s[3], 1, 1, 1, true) GameTooltip:Show()
+        end)
+        b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        WW.btns[i] = b
+    end
+    WW.info = WW:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    WW.info:SetPoint("TOPLEFT", 12, -58) WW.info:SetWidth(276) WW.info:SetJustifyH("LEFT")
+    WW.scale = CreateFrame("Button", nil, WW, "UIPanelButtonTemplate")
+    WW.scale:SetSize(276, 20) WW.scale:SetPoint("TOPLEFT", 12, -96)
+    WW.scale:SetScript("OnClick", function()
+        local list = R.PawnScales()
+        if #list == 0 then return end
+        local cur = 0
+        for i, e in ipairs(list) do if e.name == (db().pawnScale or R.pawnUsed) then cur = i end end
+        db().pawnScale = list[cur % #list + 1].name
+        R.WeightsChanged() R.RefreshWeights()
+    end)
+    WW.boxes = {}
+    for i, st in ipairs(CUSTOM_STATS) do
+        local lab = WW:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        lab:SetPoint("TOPLEFT", 14 + ((i - 1) % 2) * 140, -124 - floor((i - 1) / 2) * 22)
+        lab:SetText(st[2])
+        local eb = CreateFrame("EditBox", nil, WW, "InputBoxTemplate")
+        eb:SetSize(44, 16) eb:SetPoint("LEFT", lab, "LEFT", 76, 0) eb:SetAutoFocus(false) eb:SetMaxLetters(7)
+        eb.key = st[1]
+        eb:SetScript("OnEnterPressed", function(self)
+            local d = db()
+            d.customWeights = d.customWeights or {}
+            d.customWeights[self.key] = tonumber(self:GetText())
+            self:ClearFocus()
+            d.weightSource = "custom"
+            R.WeightsChanged() R.RefreshWeights()
+        end)
+        eb:SetScript("OnEscapePressed", function(self) self:ClearFocus() R.RefreshWeights() end)
+        WW.boxes[#WW.boxes + 1] = { lab = lab, eb = eb }
+    end
+    WW.copy = CreateFrame("Button", nil, WW, "UIPanelButtonTemplate")
+    WW.copy:SetSize(276, 20) WW.copy:SetPoint("BOTTOMLEFT", 12, 10)
+    WW.copy:SetText("Copy the current weights into Custom")
+    WW.copy:SetScript("OnClick", function()
+        local w = R.Weights and R.Weights()
+        if not w then return end
+        local d = db()
+        d.customWeights = {}
+        for _, st in ipairs(CUSTOM_STATS) do if type(w[st[1]]) == "number" then d.customWeights[st[1]] = w[st[1]] end end
+        d.weightSource = "custom"
+        R.WeightsChanged() R.RefreshWeights()
+    end)
+    WW:Hide()
+end
+function R.RefreshWeights()
+    if not WW then return end
+    local src = R.WeightSource()
+    for i, s in ipairs(SOURCES) do WW.btns[i]:SetEnabled(s[1] ~= src) end
+    local w = R.Weights and R.Weights()
+    local lines = { "Using: " .. WHITE .. (w and (w.Title or w.Kind or "?") or "nothing") .. "|r" }
+    if src == "pawn" then
+        local n = #R.PawnScales()
+        if n == 0 then lines[#lines + 1] = "|cffff7777Pawn isn't installed, or has no scale for your class. Using RestedXP / built-in instead.|r"
+        else lines[#lines + 1] = GREY .. "Weights are read from the Pawn scale below. Change them in Pawn and they follow." .. "|r" end
+    end
+    WW.info:SetText(table.concat(lines, "\n"))
+    WW.scale:SetShown(src == "pawn")
+    WW.scale:SetText("Pawn scale: " .. (db().pawnScale or R.pawnUsed or "none") .. "  (click for the next)")
+    local cw = db().customWeights or {}
+    for _, b in ipairs(WW.boxes) do
+        b.lab:SetShown(src == "custom") b.eb:SetShown(src == "custom")
+        if not b.eb:HasFocus() then b.eb:SetText(cw[b.eb.key] and tostring(cw[b.eb.key]) or "") end
+    end
+    WW.copy:SetShown(src ~= "custom" or true)
+end
+function R.ShowWeights()
+    if not WW then buildWeights() end
+    WW:SetShown(not WW:IsShown())
+    R.RefreshWeights()
+end
+local wbtn = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+wbtn:SetSize(66, 18) wbtn:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -28, -8) wbtn:SetText("Weights")
+wbtn:SetScript("OnClick", function() R.ShowWeights() end)
+wbtn:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_BOTTOM") GameTooltip:AddLine("Stat weights")
+    GameTooltip:AddLine("Choose where the numbers come from: your Pawn scale, RestedXP, built-in estimates or your own.", 1, 1, 1, true) GameTooltip:Show()
+end)
+wbtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
 function R.ShowWindow(mode)
     if mode then db().gearMode = mode end
     local p = db().pos

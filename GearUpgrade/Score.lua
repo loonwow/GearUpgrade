@@ -378,7 +378,87 @@ R.BUILTIN_WEIGHTS = {
     set("Priest", "Shadow", caster(), true), set("Priest", "Holy", healer()), set("Priest", "Discipline", healer()),
 }
 --- the weight sets to choose from: RestedXP's when it's loaded, else the built-in estimates
+-- ---------------------------------------------------------------- Pawn ---
+-- Weights from your own Pawn scales (Pawn keeps them in PawnCommon.Scales). Pawn's stat names are mapped to the game's
+-- item stat keys. Stats this table doesn't know are ignored, and the Pawn scale picker shows which stats were used.
+local PAWN_MAP = {
+    Strength = "ITEM_MOD_STRENGTH_SHORT", Agility = "ITEM_MOD_AGILITY_SHORT", Stamina = "ITEM_MOD_STAMINA_SHORT",
+    Intellect = "ITEM_MOD_INTELLECT_SHORT", Spirit = "ITEM_MOD_SPIRIT_SHORT",
+    Armor = "RESISTANCE0_NAME", BaseArmor = "RESISTANCE0_NAME",
+    Dps = "ITEM_MOD_DAMAGE_PER_SECOND_SHORT", Ap = "ITEM_MOD_ATTACK_POWER_SHORT", Rap = "ITEM_MOD_RANGED_ATTACK_POWER_SHORT",
+    CritRating = "ITEM_MOD_CRIT_RATING_SHORT", HitRating = "ITEM_MOD_HIT_RATING_SHORT",
+    ExpertiseRating = "ITEM_MOD_EXPERTISE_RATING_SHORT", Mp5 = "ITEM_MOD_POWER_REGEN0_SHORT",
+    SpellDamage = "STAT_SPELLDAMAGE", Healing = "ITEM_MOD_SPELL_HEALING_DONE",
+    SpellCritRating = "ITEM_MOD_CRIT_SPELL_RATING_SHORT", SpellHitRating = "ITEM_MOD_HIT_SPELL_RATING_SHORT",
+}
+local weightRev = 0
+function R.WeightsChanged() weightRev = weightRev + 1 weightKey = nil if R.ClearScores then R.ClearScores() end if R.GearChanged then R.GearChanged() end end
+
+function R.WeightSource()
+    local src = GearUpgradeDB and GearUpgradeDB.weightSource
+    if src then return src end
+    return (type(PawnCommon) == "table" and type(PawnCommon.Scales) == "table") and "pawn" or "auto"
+end
+
+--- the Pawn scales you could use: { name, scale } in name order (visible ones first)
+function R.PawnScales()
+    local out = {}
+    local S = type(PawnCommon) == "table" and PawnCommon.Scales
+    if type(S) ~= "table" then return out end
+    local _, class = UnitClass("player")
+    local classID = select(3, UnitClass("player"))
+    for name, sc in pairs(S) do
+        if type(sc) == "table" and type(sc.Values) == "table" and next(sc.Values)
+           and (sc.ClassID == nil or sc.ClassID == classID) then
+            out[#out + 1] = { name = name, scale = sc, visible = sc.IsVisible ~= false and sc.Hidden ~= true }
+        end
+    end
+    table.sort(out, function(a, b) if a.visible ~= b.visible then return a.visible end return a.name < b.name end)
+    return out
+end
+
+local userCache, userRev, userSrc
+--- a weight table built from Pawn or the custom editor (nil: use the other sources)
+function R.UserWeights()
+    local src = R.WeightSource()
+    if src ~= "pawn" and src ~= "custom" then return nil end
+    local d = GearUpgradeDB or {}
+    local sig = src .. weightRev .. tostring(d.pawnScale) .. UnitLevel("player")
+    if userCache and userSrc == sig then return userCache end
+    local t, name
+    if src == "pawn" then
+        local list = R.PawnScales()
+        local pick
+        for _, e in ipairs(list) do if e.name == d.pawnScale then pick = e end end
+        pick = pick or list[1]
+        if not pick then return nil end
+        name = pick.name
+        t = {}
+        for k, v in pairs(pick.scale.Values) do
+            local key = PAWN_MAP[k]
+            if key and type(v) == "number" then t[key] = (t[key] or 0) + v end
+        end
+        t.Title = "Pawn: " .. name
+        R.pawnUsed = name
+    else
+        t = {}
+        for k, v in pairs(d.customWeights or {}) do if type(v) == "number" then t[k] = v end end
+        if not next(t) then return nil end
+        t.Title = "your custom weights"
+    end
+    local spec, class = mySpec()
+    t.Class = class and (class:sub(1, 1) .. class:sub(2):lower()) or ""
+    t.Spec, t.Kind, t.MIN_LEVEL, t.MAX_LEVEL = spec or "Custom", "Speedrun", 1, 80
+    t.QR_WEAPON_SPEED = t.ITEM_MOD_DAMAGE_PER_SECOND_SHORT
+    t.QR_EXPERTISE = t.ITEM_MOD_HIT_RATING_SHORT
+    userCache, userSrc = t, sig
+    return t
+end
+
 function R.StatWeightSets()
+    local u = R.UserWeights()
+    if u then return { user = u } end
+    if R.WeightSource() == "builtin" then return R.BUILTIN_WEIGHTS end
     local W = type(RXP) == "table" and type(RXP.statWeights) == "table" and RXP.statWeights
     if W and next(W) then return W end
     return R.BUILTIN_WEIGHTS
@@ -434,6 +514,8 @@ end
 
 function R.Weights()
     if override then return override end
+    local U = R.UserWeights()
+    if U then return U end
     local W = R.StatWeightSets()
     if not W then return nil end
     local lvl = UnitLevel("player")
@@ -516,6 +598,7 @@ end
 
 -- ------------------------------------------------------------------ scoring ---
 local scoreCache = {}
+function R.ClearScores() wipe(scoreCache) end
 function R.ItemScore(link)
     if not link then return 0 end
     local w = R.Weights()

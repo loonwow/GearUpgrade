@@ -34,7 +34,7 @@ SlashCmdList.GEARUPGRADE = function(msg)
     if cmd == "help" then
         say("/gearup - show or hide the window     /gearup buy | 60 | swap - open a view     /gearup compare - the compare window")
         say("/gearup budget 25 - spend at most 25g     /gearup reserve 10 - keep 10g back     /gearup offspec 5 - other spec cheap buys budget")
-        say("/gearup unhide - bring back hidden items     /gearup shop - the auction house shopping list on or off     /gearup minimap - the minimap button on or off")
+        say("/gearup unhide - bring back hidden items     /gearup shop - the auction house shopping list on or off     /gearup minimap - the minimap button on or off     /gearup weights - choose where stat weights come from")
         return
     end
     if rest:find("unhide") then R.GearUnhideAll() say("every hidden gear item is back in the list") end
@@ -65,6 +65,7 @@ SlashCmdList.GEARUPGRADE = function(msg)
         R.ShowCompare(links[1], links[2])
         return
     end
+    if cmd == "weights" then R.ShowWeights() return end
     if cmd == "buy" or cmd == "now" then R.ShowWindow("now") return end
     if cmd == "60" then R.ShowWindow("60") if R.Prep and R.Prep.state == "idle" then R.PrepStart() end return end
     if cmd == "swap" then R.ShowWindow("swap") return end
