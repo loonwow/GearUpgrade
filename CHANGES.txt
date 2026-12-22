@@ -1,3 +1,6 @@
+## GearUpgrade 0.3.0
+- The plan view (Lv N) has a Target level box: a level 19 twink types 19 and gets the best gear for 19 from nearby dungeons (Dungeon Journal) and the auction house.
+
 ## GearUpgrade 0.2.1
 - Stat weight choices (source, Pawn scale, custom numbers) are saved per character.
 

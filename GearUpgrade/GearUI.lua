@@ -240,6 +240,28 @@ for i, m in ipairs(MODES) do
     b:SetScript("OnLeave", function() GameTooltip:Hide() end)
     modeButtons[i] = b
 end
+local targetLabel = GP:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+targetLabel:SetText("Target level")
+local targetBox = CreateFrame("EditBox", nil, GP, "InputBoxTemplate")
+targetBox:SetSize(28, 16) targetBox:SetAutoFocus(false) targetBox:SetNumeric(true) targetBox:SetMaxLetters(2)
+targetBox:SetPoint("TOPRIGHT", GP, "TOPRIGHT", -80, -2)
+targetLabel:SetPoint("RIGHT", targetBox, "LEFT", -6, 0)
+local function targetText() targetBox:SetText(tostring(R.TargetLevel())) end
+targetBox:SetScript("OnEnterPressed", function(self)
+    local n = tonumber(self:GetText())
+    db().targetLevel = (n and n >= 1 and n <= 80 and n ~= 60) and n or nil
+    self:ClearFocus() targetText()
+    if R.Prep then R.PrepStart() end
+    R.RenderTab()
+end)
+targetBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() targetText() end)
+targetBox:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+    GameTooltip:AddLine("Target level")
+    GameTooltip:AddLine("The level this view plans gear for: 60 by default. A twink stuck at level 19 types 19 to see the best gear it can get for that level, from dungeons near it and the auction house.", 1, 1, 1, true)
+    GameTooltip:Show()
+end)
+targetBox:SetScript("OnLeave", function() GameTooltip:Hide() end)
 local modeBtn = modeButtons[1]          -- the left-most, for anchoring
 
 -- one gear row: the item, what it adds, its price, and a tooltip comparing it with what you wear
@@ -316,13 +338,13 @@ local function renderPrep()
     gearHead:ClearAllPoints()
     gearHead:SetPoint("TOPLEFT", GP, "TOPLEFT", 0, -28) gearHead:SetPoint("RIGHT", GP, "RIGHT", 0, 0)
     if P.state == "scanning" then
-        gearHead:SetText(format("Level 60 prep: looking through %d / %d items...", P.done, P.total))
+        gearHead:SetText(format("Level %d prep: looking through %d / %d items...", R.TargetLevel(), P.done, P.total))
     elseif P.state == "blocked" then
-        gearHead:SetText("|cffff5555Can't build the level 60 list:|r " .. (P.why or "?"))
+        gearHead:SetText("|cffff5555Can't build the level " .. R.TargetLevel() .. " list:|r " .. (P.why or "?"))
     else
         local w = P.weights
-        gearHead:SetText(format("Level 60 prep for %s%s", w and (w.Spec or "your spec") or "?",
-            P.why and ("\n|cffffaa33" .. P.why .. "|r") or "") .. format("\n%sBest per slot vs what you wear, scored at level 60. Click a slot for more.|r", GREY))
+        gearHead:SetText(format("Level " .. R.TargetLevel() .. " prep for %s%s", w and (w.Spec or "your spec") or "?",
+            P.why and ("\n|cffffaa33" .. P.why .. "|r") or "") .. format("\n%sBest per slot vs what you wear, scored at level " .. R.TargetLevel() .. ". Click a slot for more.|r", GREY))
     end
     local total = P.weights and prepTotal(P.weights) or 0
     local n = 0
@@ -433,6 +455,9 @@ renderGear = function()
         b:SetEnabled(MODES[i][1] ~= (db().gearMode or "now"))
     end
     rescan:SetShown(db().gearMode ~= "swap")
+    targetLabel:SetShown(db().gearMode == "60") targetBox:SetShown(db().gearMode == "60")
+    if not targetBox:HasFocus() then targetText() end
+    modeButtons[2]:SetText("Lv " .. R.TargetLevel())
     if db().gearMode == "60" then return renderPrep() end
     if db().gearMode == "swap" then return renderSwap() end
     budgetLabel:Show() budgetBox:Show() budgetHint:Show() valueLabel:Show() valueBox:Show() valueHint:Show()

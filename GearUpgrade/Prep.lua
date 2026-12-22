@@ -11,6 +11,12 @@ R.PREP_MIN_DUNGEON_LEVEL = 55      -- dungeons whose range reaches at least this
 R.BOSS_HIT_CAP = 9                 -- melee hit to stop missing level 63 bosses (Classic's number, not yet checked on Forever)
 R.PREP_PER_SLOT = 3
 
+--- the level the "target" view plans for: 60 by default; a twink sets its cap (GearUpgradeDB.targetLevel)
+function R.TargetLevel()
+    local t = tonumber(GearUpgradeDB and GearUpgradeDB.targetLevel)
+    return (t and t >= 1 and t <= 80) and floor(t) or 60
+end
+
 local prep = { state = "idle", items = {}, done = 0, total = 0, results = {}, spec = nil }
 R.Prep = prep
 
@@ -24,7 +30,7 @@ local function journal()
     return type(ns) == "table" and type(ns.DB) == "table" and ns.DB or nil
 end
 
---- every candidate: { id, source } from dungeons for level 55+ and their quests
+--- every candidate: { id, source } from dungeons near the target level (and their quests)
 local function candidates()
     local out, seen = {}, {}
     local function add(id, source)
@@ -32,8 +38,12 @@ local function candidates()
         if id and not seen[id] then seen[id] = true out[#out + 1] = { id = id, source = source } end
     end
     for dungeon, d in pairs(journal() or {}) do
-        local hi = type(d) == "table" and type(d.level) == "string" and tonumber(d.level:match("%-(%d+)"))
-        if hi and hi >= R.PREP_MIN_DUNGEON_LEVEL then
+        local lvl = type(d) == "table" and type(d.level) == "string" and d.level or ""
+        local lo, hi = tonumber(lvl:match("^(%d+)")), tonumber(lvl:match("%-(%d+)"))
+        local T = R.TargetLevel()
+        -- a dungeon is worth a look when its top level is near the target and its entry level isn't far above it
+        -- (a few levels above can be done with help)
+        if hi and hi >= T - 5 and (lo or hi) <= T + 8 then
             for _, b in ipairs(d.bosses or {}) do
                 for _, l in ipairs(b.loot or {}) do
                     if type(l) == "table" and (l[4] or 0) >= 3 then add(l[1], format("%s: %s", dungeon, b.name or "?")) end
@@ -51,13 +61,16 @@ end
 
 -- level-60 weights for your spec (RestedXP's 50-60 set, or the Holy set), used while scoring
 local function weights60()
+    local T = R.TargetLevel()
+    local U = R.UserWeights and R.UserWeights()
+    if U then return U end
     local spec = R.MySpec and R.MySpec()
-    if spec == "Holy" and R.HolyWeights then return R.HolyWeights() end
+    if spec == "Holy" and T >= 40 and R.HolyWeights then return R.HolyWeights() end
     local _, class = UnitClass("player")
     local className = class and (class:sub(1, 1) .. class:sub(2):lower()) or ""
     local best, rank
     for _, w in pairs((R.StatWeightSets and R.StatWeightSets() or {})) do
-        if w.Class == className and (w.MAX_LEVEL or 0) >= 60 then
+        if w.Class == className and (w.MAX_LEVEL or 0) >= T and (w.MIN_LEVEL or 0) <= T then
             local r = ((w.Spec == spec) and 0 or 2) + ((w.Kind == "Speedrun") and 0 or 1)
             if not rank or r < rank then best, rank = w, r end
         end
@@ -87,12 +100,12 @@ local function step()
                 table.insert(prep.items, 1, c)
                 prep.done = prep.done - 1
             end
-        elseif ratio and ratio > 1.0 and (minLevel or 0) <= 60 then
+        elseif ratio and ratio > 1.0 and (minLevel or 0) <= R.TargetLevel() then
             -- hit against level 60 bosses: full value up to the boss cap, little past it (the plain score counts
             -- every point of hit the same). Base: your hit now, minus what the worn item in that slot gives.
             local W = prep.weights
             local wHit = W and W[R.HIT_KEY]
-            if wHit and wHit > 0 and R.HitValue and R.HitNow and R.ItemStats and type(slot) == "number" then
+            if R.TargetLevel() >= 58 and wHit and wHit > 0 and R.HitValue and R.HitNow and R.ItemStats and type(slot) == "number" then
                 local function hitOf(l) local t = l and R.ItemStats(l) return t and t[R.HIT_KEY] or 0 end
                 local hNew, hOld = hitOf(link), hitOf(GetInventoryItemLink and GetInventoryItemLink("player", slot))
                 if hNew ~= hOld then
@@ -103,7 +116,7 @@ local function step()
                 end
             end
         end
-        if ratio and ratio > 1.0 and (minLevel or 0) <= 60 and (gain or 0) > 0 then
+        if ratio and ratio > 1.0 and (minLevel or 0) <= R.TargetLevel() and (gain or 0) > 0 then
             local name, fullLink, _, _, _, _, _, _, _, icon = ((C_Item and C_Item.GetItemInfo) or GetItemInfo)(link)
             prep.results[#prep.results + 1] = { id = c.id, link = fullLink or link, name = name, icon = icon, slot = slot,
                 gain = gain or 0, ratio = ratio, empty = empty, source = c.source, minLevel = minLevel or 0, cost = c.cost }
@@ -126,12 +139,12 @@ end)
 --- start (or restart) building the list
 function R.PrepStart()
     prep.weights = weights60()
-    if not prep.weights then prep.state, prep.why = "blocked", "no level 60 stat weights for your class" return end
+    if not prep.weights then prep.state, prep.why = "blocked", "no stat weights for your class at that level" return end
     prep.items = candidates()
     -- the auction house: what the gear scan found, any level up to 60
     local scan = R.GearScan
     for _, r in ipairs(scan and scan.results or {}) do
-        if (r.minLevel or 0) <= 60 then prep.items[#prep.items + 1] = { id = r.id, source = "Auction house", cost = r.cost } end
+        if (r.minLevel or 0) <= R.TargetLevel() then prep.items[#prep.items + 1] = { id = r.id, source = "Auction house", cost = r.cost } end
     end
     prep.total, prep.done, prep.results, prep.spec = #prep.items, 0, {}, R.MySpec and R.MySpec()
     wipe(retries)

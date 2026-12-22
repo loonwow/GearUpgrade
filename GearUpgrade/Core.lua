@@ -67,6 +67,8 @@ SlashCmdList.GEARUPGRADE = function(msg)
         R.ShowCompare(links[1], links[2])
         return
     end
+    local tl = tonumber(rest:match("target%s+(%d+)"))
+    if tl then d.targetLevel = (tl ~= 60) and tl or nil if R.PrepStart then R.PrepStart() end say("target level for the plan view: " .. R.TargetLevel()) R.ShowWindow("60") return end
     if cmd == "weights" then R.ShowWeights() return end
     if cmd == "buy" or cmd == "now" then R.ShowWindow("now") return end
     if cmd == "60" then R.ShowWindow("60") if R.Prep and R.Prep.state == "idle" then R.PrepStart() end return end
