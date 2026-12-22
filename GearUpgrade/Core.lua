@@ -8,6 +8,8 @@ local function db()
     return GearUpgradeDB
 end
 R.db = db
+-- settings that differ per character (stat weights): stored in the per-character saved variable
+function R.cdb() GearUpgradeCharDB = GearUpgradeCharDB or {} return GearUpgradeCharDB end
 
 local function short(s, n) s = tostring(s or "") if #s > n then return s:sub(1, n - 3) .. "..." end return s end
 local function money(c)

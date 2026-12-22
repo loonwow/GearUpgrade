@@ -395,7 +395,7 @@ local weightRev = 0
 function R.WeightsChanged() weightRev = weightRev + 1 weightKey = nil if R.ClearScores then R.ClearScores() end if R.GearChanged then R.GearChanged() end end
 
 function R.WeightSource()
-    local src = GearUpgradeDB and GearUpgradeDB.weightSource
+    local src = R.cdb().weightSource
     if src then return src end
     return (type(PawnCommon) == "table" and type(PawnCommon.Scales) == "table") and "pawn" or "auto"
 end
@@ -422,7 +422,7 @@ local userCache, userRev, userSrc
 function R.UserWeights()
     local src = R.WeightSource()
     if src ~= "pawn" and src ~= "custom" then return nil end
-    local d = GearUpgradeDB or {}
+    local d = R.cdb()
     local sig = src .. weightRev .. tostring(d.pawnScale) .. UnitLevel("player")
     if userCache and userSrc == sig then return userCache end
     local t, name

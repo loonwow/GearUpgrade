@@ -618,7 +618,7 @@ local function buildWeights()
         b:SetSize(66, 20)
         b:SetPoint("TOPLEFT", 10 + (i - 1) * 70, -32)
         b:SetText(s[2])
-        b:SetScript("OnClick", function() db().weightSource = s[1] R.WeightsChanged() R.RefreshWeights() end)
+        b:SetScript("OnClick", function() R.cdb().weightSource = s[1] R.WeightsChanged() R.RefreshWeights() end)
         b:SetScript("OnEnter", function(self)
             GameTooltip:SetOwner(self, "ANCHOR_BOTTOM") GameTooltip:AddLine(s[2]) GameTooltip:AddLine(s[3], 1, 1, 1, true) GameTooltip:Show()
         end)
@@ -633,8 +633,8 @@ local function buildWeights()
         local list = R.PawnScales()
         if #list == 0 then return end
         local cur = 0
-        for i, e in ipairs(list) do if e.name == (db().pawnScale or R.pawnUsed) then cur = i end end
-        db().pawnScale = list[cur % #list + 1].name
+        for i, e in ipairs(list) do if e.name == (R.cdb().pawnScale or R.pawnUsed) then cur = i end end
+        R.cdb().pawnScale = list[cur % #list + 1].name
         R.WeightsChanged() R.RefreshWeights()
     end)
     WW.boxes = {}
@@ -646,7 +646,7 @@ local function buildWeights()
         eb:SetSize(44, 16) eb:SetPoint("LEFT", lab, "LEFT", 76, 0) eb:SetAutoFocus(false) eb:SetMaxLetters(7)
         eb.key = st[1]
         eb:SetScript("OnEnterPressed", function(self)
-            local d = db()
+            local d = R.cdb()
             d.customWeights = d.customWeights or {}
             d.customWeights[self.key] = tonumber(self:GetText())
             self:ClearFocus()
@@ -662,7 +662,7 @@ local function buildWeights()
     WW.copy:SetScript("OnClick", function()
         local w = R.Weights and R.Weights()
         if not w then return end
-        local d = db()
+        local d = R.cdb()
         d.customWeights = {}
         for _, st in ipairs(CUSTOM_STATS) do if type(w[st[1]]) == "number" then d.customWeights[st[1]] = w[st[1]] end end
         d.weightSource = "custom"
@@ -683,8 +683,8 @@ function R.RefreshWeights()
     end
     WW.info:SetText(table.concat(lines, "\n"))
     WW.scale:SetShown(src == "pawn")
-    WW.scale:SetText("Pawn scale: " .. (db().pawnScale or R.pawnUsed or "none") .. "  (click for the next)")
-    local cw = db().customWeights or {}
+    WW.scale:SetText("Pawn scale: " .. (R.cdb().pawnScale or R.pawnUsed or "none") .. "  (click for the next)")
+    local cw = R.cdb().customWeights or {}
     for _, b in ipairs(WW.boxes) do
         b.lab:SetShown(src == "custom") b.eb:SetShown(src == "custom")
         if not b.eb:HasFocus() then b.eb:SetText(cw[b.eb.key] and tostring(cw[b.eb.key]) or "") end
