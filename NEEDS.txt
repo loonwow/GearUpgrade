@@ -1,0 +1,37 @@
+GearUpgrade 0.1.0 - what it needs (split out of QuestRoute's Gear tab; untested in game)
+
+INSTALL: copy the "GearUpgrade" folder into  World of Warcraft\_forever_\Interface\AddOns\  and restart the game.
+Open with the minimap button or /gearup (also /gu).
+
+NEEDS NOTHING ELSE TO LOAD. No QuestRoute, no Questie. Everything below is optional but changes what it can do.
+
+AUCTION HOUSE PRICES (one of these, or the Buy view says "no auction prices")
+  - TradeSkillMaster + the TSM desktop app: best, near-live prices without scanning (reads DBMinBuyout, or DBMarket via /gearup market).
+  - Auctionator: fallback, prices from your own scans at the auction house.
+
+STAT WEIGHTS ("is it better than what I wear")
+  - RestedXP Guides (the free version is enough): its speedrunner stat weights per class/spec/level.
+  - Without it: built-in estimates for each class and spec (less tuned).
+
+LEVEL 60 VIEW
+  - ForeverDungeonJournal: dungeon loot and dungeon quest rewards. Without it, the Lv 60 view only uses the auction house list.
+
+SWAP VIEW (best gear you own per spec)
+  - Opening your bank once records it. Bagnon's saved bank copy is used if you have Bagnon and haven't opened the bank.
+
+SMALLER EXTRAS
+  - Questie (+QuestieDB): item level requirements and "drops from X (zone)" tooltip lines. Without it it asks the game for item info instead.
+
+BUILT-IN DATA (ships inside the add-on, nothing to download)
+  - GearItems.lua: the list of item IDs that were seen on Max's auction house in TSM data (2026-12-10). Item IDs only; prices are always read live.
+    A friend on another realm/faction will see a list that is based on Max's auction house, so it may miss items. Refreshing it needs someone with TSM data.
+  - Score.lua: built-in stat weight estimates.
+
+WHAT WAS LEFT OUT ON PURPOSE
+  - QuestRoute itself: route, arrow, zones, quest log cleanup, Vendor/AH bag tab, journal, update notices.
+  - Quest rewards "from your route" hints: they depended on QuestRoute's route. Quest rewards you've seen in a quest window are still remembered.
+  - The ManaLog gear snapshot export (GearSnap) and ManaLog data hooks: Max's private tooling.
+
+SAVED DATA: GearUpgradeDB (account), GearUpgradeCharDB (per character). It does not touch QuestRoute's saved data.
+DON'T RUN BOTH at the same time (Max): both would scan and run their own shopping list at the auction house. Turn QuestRoute's Gear tab/shop off or disable GearUpgrade.
+Blizzard rules: only reads prices, gear and gold. It never buys, posts or equips. Shopping list rows only search; you click to buy.
