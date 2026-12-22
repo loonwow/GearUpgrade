@@ -1,0 +1,2 @@
+## GearUpgrade 0.1.0
+- First version: the Gear tab from QuestRoute as its own add-on (Buy, Lv 60 and Swap views, compare window, auction house shopping list).
