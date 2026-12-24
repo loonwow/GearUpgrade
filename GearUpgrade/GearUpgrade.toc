@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: GearUpgrade
 ## Notes: Gear upgrades from the auction house and quest rewards, a level 60 gear plan and a spec swap list. /gearup
-## Version: 0.3.0
+## Version: 0.4.0
 ## IconTexture: Interface\Icons\INV_Chest_Plate06
 ## Author: Split out of QuestRoute (built with Claude)
 ## OptionalDeps: Pawn, TradeSkillMaster, Auctionator, RXPGuides, ForeverDungeonJournal, Questie, QuestieDB, Bagnon
@@ -12,6 +12,8 @@ Stats.lua
 Score.lua
 GearItems.lua
 Loadout.lua
+QuestRewards.lua
+Enchants.lua
 Gear.lua
 Prep.lua
 Swap.lua

@@ -30,7 +30,36 @@ local function journal()
     return type(ns) == "table" and type(ns.DB) == "table" and ns.DB or nil
 end
 
---- every candidate: { id, source } from dungeons near the target level (and their quests)
+-- the quest list (QuestRewards.lua): every quest you could take by the target level whose reward you could wear then.
+-- A quest's own level can be far above that (bring help); what matters is the level needed to take it and to equip it.
+local ALLIANCE_MASK, HORDE_MASK = 77, 178          -- Human, Dwarf, Night Elf, Gnome / Orc, Undead, Tauren, Troll
+local CLASS_BIT = { WARRIOR = 1, PALADIN = 2, HUNTER = 4, ROGUE = 8, PRIEST = 16, SHAMAN = 64, MAGE = 128, WARLOCK = 256, DRUID = 1024 }
+local function shares(a, b) return bit.band(a, b) ~= 0 end
+
+local function questCandidates(add)
+    local T = R.TargetLevel()
+    local side = (UnitFactionGroup and UnitFactionGroup("player")) == "Alliance" and ALLIANCE_MASK or HORDE_MASK
+    local _, class = UnitClass("player")
+    local done = C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted
+    for _, q in ipairs(R.QUEST_REWARDS or {}) do
+        local id, need, level, races, classes, skill, name, giver, items =
+            q[1], q[2], q[3], q[4], q[5], q[6], q[7], q[8], q[9]
+        if need <= T and (races == 0 or shares(races, side)) and (classes == 0 or shares(classes, CLASS_BIT[class] or 0))
+           and not (done and done(id)) then
+            local note = level > T + 2 and format("level %d quest, bring help", level) or format("level %d quest", max(level, need))
+            if skill ~= 0 then note = note .. ", needs a profession" end
+            local source = format("Quest: %s (%s%s)", name, note, giver ~= "" and (", from " .. giver) or "")
+            for _, item in ipairs(items) do
+                local m = R.QUEST_REWARD_ITEMS[item]
+                -- weapons, shields and relics your class can never use aren't even looked up
+                local never = m and R.CanUse and (m[1] == 2 or m[2] >= 6) and not R.CanUse(m[1], m[2])
+                if m and m[3] <= T and not never then add(item, source) end
+            end
+        end
+    end
+end
+
+--- every candidate: { id, source } from dungeons near the target level (and their quests), and the quest list
 local function candidates()
     local out, seen = {}, {}
     local function add(id, source)
@@ -56,6 +85,7 @@ local function candidates()
             end
         end
     end
+    questCandidates(add)
     return out
 end
 
@@ -95,7 +125,7 @@ local function step()
         local ratio, slot, minLevel, gain, empty = R.WithWeights(prep.weights, R.CompareToWorn, link)
         if ratio == nil and slot == "loading" then
             retries[c.id] = (retries[c.id] or 0) + 1
-            if retries[c.id] <= 4 then
+            if retries[c.id] <= 40 then
                 if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, c.id) end
                 table.insert(prep.items, 1, c)
                 prep.done = prep.done - 1
@@ -141,10 +171,14 @@ function R.PrepStart()
     prep.weights = weights60()
     if not prep.weights then prep.state, prep.why = "blocked", "no stat weights for your class at that level" return end
     prep.items = candidates()
+    local listed = {}
+    for _, c in ipairs(prep.items) do listed[c.id] = true end
     -- the auction house: what the gear scan found, any level up to 60
     local scan = R.GearScan
+    if scan and scan.state == "idle" and R.GearStart then R.GearStart() end
+    prep.wantAH = scan and scan.state == "scanning" or false
     for _, r in ipairs(scan and scan.results or {}) do
-        if (r.minLevel or 0) <= R.TargetLevel() then prep.items[#prep.items + 1] = { id = r.id, source = "Auction house", cost = r.cost } end
+        if (r.minLevel or 0) <= R.TargetLevel() and not listed[r.id] then prep.items[#prep.items + 1] = { id = r.id, source = "Auction house", cost = r.cost } end
     end
     prep.total, prep.done, prep.results, prep.spec = #prep.items, 0, {}, R.MySpec and R.MySpec()
     wipe(retries)

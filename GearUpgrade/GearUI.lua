@@ -201,7 +201,7 @@ budgetBox:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
 local gearHead = GP:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
 gearHead:SetPoint("TOPLEFT", budgetLabel, "BOTTOMLEFT", 0, -8) gearHead:SetPoint("RIGHT") gearHead:SetJustifyH("LEFT")
-local gearRows = makeRows(GP, 24, gearHead, 6)
+local gearRows = makeRows(GP, 30, gearHead, 6)
 local gearOpen = {}     -- slot key -> showing its alternatives
 local gearFoot = GP:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
 gearFoot:SetJustifyH("LEFT")
@@ -211,24 +211,26 @@ local rescan = CreateFrame("Button", nil, GP, "UIPanelButtonTemplate")
 rescan:SetSize(70, 18)
 rescan:SetText("Rescan")
 rescan:SetScript("OnClick", function()
-    if db().gearMode ~= "60" and R.GearScan.state == "scanning" then return end     -- already scanning
-    if db().gearMode == "60" then R.PrepStart() else R.GearStart() end
+    local planning = db().gearMode == "60" or db().gearMode == "plan"
+    if not planning and R.GearScan.state == "scanning" then return end     -- already scanning
+    if planning then R.PrepStart() else R.GearStart() end
     R.RenderTab()
 end)
 -- three views: Buy (upgrades to buy now), Lv 60 (what to work toward), Swap (your other spec's gear)
 local MODES = {
     { "now", "Buy", "Upgrades you can buy now, within your budget" },
     { "60", "Lv 60", "The best gear to work toward for level 60, per slot, scored for your spec at 60: dungeon drops and dungeon quests (Dungeon Journal addon) and the auction house" },
+    { "plan", "Plan", "Every slot at your target level: the best item found, and the best enchant or armor kit for it by your stat weights" },
     { "swap", "Swap", "The best gear you already own (worn, bags, bank) for each of your specs, and what to change when you switch" },
 }
 local modeButtons = {}
 for i, m in ipairs(MODES) do
     local b = CreateFrame("Button", nil, GP, "UIPanelButtonTemplate")
-    b:SetSize(58, 20)
+    b:SetSize(50, 20)
     b:SetText(m[2])
     b:SetScript("OnClick", function()
         db().gearMode = m[1]
-        if m[1] == "60" and R.Prep.state == "idle" then R.PrepStart() end
+        if (m[1] == "60" or m[1] == "plan") and R.Prep.state == "idle" then R.PrepStart() end
         R.RenderTab()
     end)
     b:SetScript("OnEnter", function(self)
@@ -333,6 +335,7 @@ end
 
 local function renderPrep()
     local P = R.Prep
+    if P.state == "idle" then R.PrepStart() end
     hideRows(gearRows)
     budgetLabel:Hide() budgetBox:Hide() budgetHint:Hide() valueLabel:Hide() valueBox:Hide() valueHint:Hide()
     gearHead:ClearAllPoints()
@@ -359,7 +362,7 @@ local function renderPrep()
             local up = pct and format("|cff33ff33+%.1f%%|r", pct) or ""
             local src = it.source or ""
             local short = src == "Auction house" and (R.Money(it.cost or 0) ~= "" and ("AH " .. R.Money(it.cost)) or "AH")
-                          or src:match("^Quest") and "|cffffd100quest|r" or ("|cffa0a0ff" .. R.Short(src:match("^([^:]+)") or src, 18) .. "|r")
+                          or src:match("^Quest") and (src:match("bring help") and "|cffffd100quest, help|r" or "|cffffd100quest|r") or ("|cffa0a0ff" .. R.Short(src:match("^([^:]+)") or src, 18) .. "|r")
             local label = i == 1 and format("%s%-9s|r ", GREY, s.name) or "            |cffa0a0a0or|r "
             setRow(row, it.icon, label .. (it.link or it.name or ("item " .. it.id)), up, short, it.link,
                 src .. ((it.minLevel or 0) > UnitLevel("player") and format("  (level %d)", it.minLevel) or ""))
@@ -372,13 +375,68 @@ local function renderPrep()
     if n == 0 and P.state == "done" then
         gearHead:SetText(gearHead:GetText() .. "\n" .. WHITE .. "Nothing found that beats what you wear.|r")
     end
-    gearFoot:SetText("Sources: dungeon loot and quests from the Dungeon Journal addon (dungeons for level "
-        .. R.PREP_MIN_DUNGEON_LEVEL .. "+), and the auction house list. Hover an item for where it comes from.")
+    gearFoot:SetText("Sources: quest rewards (built-in classic list, Forever may differ), dungeon loot (Dungeon Journal addon, if installed) and the auction house. Hover an item for where it comes from.")
     gearFoot:ClearAllPoints()
     gearFoot:SetPoint("TOPLEFT", lastShown(gearRows, gearHead), "BOTTOMLEFT", 0, -8)
     gearFoot:SetPoint("RIGHT", GP, "RIGHT", 0, 0)
     fitPanel(420 * (db().textScale or 1), gearFoot)
 end
+-- the Plan view: one item per slot (the best found, else what you wear) and the best enchant for it
+local function renderPlan()
+    local P = R.Prep
+    if P.state == "idle" then R.PrepStart() end
+    hideRows(gearRows)
+    budgetLabel:Hide() budgetBox:Hide() budgetHint:Hide() valueLabel:Hide() valueBox:Hide() valueHint:Hide()
+    gearHead:ClearAllPoints()
+    gearHead:SetPoint("TOPLEFT", GP, "TOPLEFT", 0, -28) gearHead:SetPoint("RIGHT", GP, "RIGHT", 0, 0)
+    if P.state == "scanning" then
+        gearHead:SetText(format("Level %d plan: looking through %d / %d items...", R.TargetLevel(), P.done, P.total))
+    elseif P.state == "blocked" then
+        gearHead:SetText("|cffff5555Can't build the plan:|r " .. (P.why or "?"))
+    else
+        gearHead:SetText(format("Level %d plan, best item and enchant per slot.", R.TargetLevel()))
+    end
+    local best = {}
+    for _, s in ipairs(R.PrepPicks()) do best[s.slot] = s.items end
+    local n = 0
+    local function nextRow() n = n + 1 return gearRows[n] end
+    local info = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+    for _, slot in ipairs({ 1, 2, 3, 15, 5, 9, 10, 6, 7, 8, 11, 13, 16, 17, 18 }) do
+        local it = best[slot] and best[slot][1]
+        local link = it and it.link or GetInventoryItemLink("player", slot)
+        local row = nextRow()
+        if not row then break end
+        local src = it and (it.source or "") or "worn now"
+        local short = not it and "|cffa0a0a0worn|r" or (src:match("^Quest") and "|cffffd100quest|r")
+            or (src == "Auction house" and "AH") or "|cffa0a0ffdungeon|r"
+        setRow(row, link and ((C_Item and C_Item.GetItemIconByID) and C_Item.GetItemIconByID(tonumber(link:match("item:(%d+)")) or 0)),
+            format("%s%-9s|r ", GREY, R.SLOT_NAMES[slot] or "?") .. (link or (GREY .. "empty|r")), "", short, link, src)
+        local ilvl, loc
+        if link then
+            local _, _, _, level, _, _, _, _, equipLoc = info(link)
+            ilvl, loc = level, equipLoc
+        end
+        local list, note = R.BestEnchants(slot, ilvl, loc, P.weights)
+        if link and list[1] then
+            local er = nextRow()
+            if not er then break end
+            local e = list[1]
+            setRow(er, nil, "            |cff66ccff+ " .. e.name .. "|r", "", e.src == "F" and "" or GREY .. "classic|r")
+            local tip = { { "Scored with your stat weights: +" .. floor(e.points + 0.5) .. " points", 0.4, 1, 0.4 } }
+            for i = 2, math.min(#list, 3) do tip[#tip + 1] = { "Next: " .. list[i].name, 1, 1, 1 } end
+            tip[#tip + 1] = { e.src == "F" and "From a WoW Forever guide, not checked in game."
+                or "Classic value: check the tooltip in game, Forever may differ.", 1, 0.8, 0.3, true }
+            if note then tip[#tip + 1] = { note, 0.6, 0.6, 0.6, true } end
+            er.tip, er.lines = e.name, tip
+        end
+    end
+    gearFoot:SetText("Enchant numbers are partly classic values and may differ on Forever. Hover a line for details. Items: built-in quest list, Dungeon Journal (if installed), auction house.")
+    gearFoot:ClearAllPoints()
+    gearFoot:SetPoint("TOPLEFT", lastShown(gearRows, gearHead), "BOTTOMLEFT", 0, -8)
+    gearFoot:SetPoint("RIGHT", GP, "RIGHT", 0, 0)
+    fitPanel(440 * (db().textScale or 1), gearFoot)
+end
+
 local function renderSwap()
     hideRows(gearRows)
     budgetLabel:Hide() budgetBox:Hide() budgetHint:Hide() valueLabel:Hide() valueBox:Hide() valueHint:Hide()
@@ -455,10 +513,12 @@ renderGear = function()
         b:SetEnabled(MODES[i][1] ~= (db().gearMode or "now"))
     end
     rescan:SetShown(db().gearMode ~= "swap")
-    targetLabel:SetShown(db().gearMode == "60") targetBox:SetShown(db().gearMode == "60")
+    local planning = db().gearMode == "60" or db().gearMode == "plan"
+    targetLabel:SetShown(planning) targetBox:SetShown(planning)
     if not targetBox:HasFocus() then targetText() end
     modeButtons[2]:SetText("Lv " .. R.TargetLevel())
     if db().gearMode == "60" then return renderPrep() end
+    if db().gearMode == "plan" then return renderPlan() end
     if db().gearMode == "swap" then return renderSwap() end
     budgetLabel:Show() budgetBox:Show() budgetHint:Show() valueLabel:Show() valueBox:Show() valueHint:Show()
     gearHead:ClearAllPoints()
@@ -593,7 +653,7 @@ renderGear = function()
 end
 
 R.GearChanged = function() if panel:IsShown() then renderGear() end end
-R.PrepChanged = function() if panel:IsShown() and db().gearMode == "60" then renderGear() end end
+R.PrepChanged = function() if panel:IsShown() and (db().gearMode == "60" or db().gearMode == "plan") then renderGear() end end
 R.RenderTab = function() renderGear() end
 local gearAcc = 0
 local ticker = CreateFrame("Frame")
@@ -601,7 +661,8 @@ ticker:SetScript("OnUpdate", function(_, dt)
     gearAcc = gearAcc + dt
     if gearAcc < 1 or not panel:IsShown() then return end
     gearAcc = 0
-    local scanning = (R.GearScan and R.GearScan.state == "scanning") or (db().gearMode == "60" and R.Prep and R.Prep.state == "scanning")
+    local scanning = (R.GearScan and R.GearScan.state == "scanning") or ((db().gearMode == "60" or db().gearMode == "plan") and R.Prep and R.Prep.state == "scanning")
+    if R.Prep and R.Prep.wantAH and R.GearScan.state == "done" then R.Prep.wantAH = false R.PrepStart() end
     if scanning then pcall(renderGear) end
 end)
 

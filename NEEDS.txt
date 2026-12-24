@@ -1,4 +1,4 @@
-GearUpgrade 0.1.0 - what it needs (split out of QuestRoute's Gear tab; untested in game)
+GearUpgrade 0.4.0 - what it needs (split out of QuestRoute's Gear tab; being tested in game)
 
 INSTALL: copy the "GearUpgrade" folder into  World of Warcraft\_forever_\Interface\AddOns\  and restart the game.
 Open with the minimap button or /gearup (also /gu).
@@ -15,7 +15,7 @@ STAT WEIGHTS ("is it better than what I wear")
   - Without it: built-in estimates for each class and spec (less tuned).
 
 LEVEL 60 VIEW
-  - ForeverDungeonJournal: dungeon loot and dungeon quest rewards. Without it, the Lv 60 view only uses the auction house list.
+  - ForeverDungeonJournal: dungeon loot and dungeon quest rewards. Without it, the plan views use the built-in quest list and the auction house list.
 
 SWAP VIEW (best gear you own per spec)
   - Opening your bank once records it. Bagnon's saved bank copy is used if you have Bagnon and haven't opened the bank.
@@ -24,6 +24,8 @@ SMALLER EXTRAS
   - Questie (+QuestieDB): item level requirements and "drops from X (zone)" tooltip lines. Without it it asks the game for item info instead.
 
 BUILT-IN DATA (ships inside the add-on, nothing to download)
+  - QuestRewards.lua: quest gear rewards from CMaNGOS classic-db (1.12 data, GPL-3.0). Forever may differ.
+  - Enchants.lua: enchants and armor kits, part from WoW Forever guides, part classic values. Not checked in game.
   - GearItems.lua: the list of item IDs that were seen on one player's auction house in TSM data (2026-12-10). Item IDs only; prices are always read live.
     A friend on another realm/faction will see a list that is based on that player's auction house, so it may miss items. Refreshing it needs someone with TSM data.
   - Score.lua: built-in stat weight estimates.

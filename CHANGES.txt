@@ -1,3 +1,7 @@
+## GearUpgrade 0.4.0 (not yet tested in game)
+- Built-in quest reward list: rewards show before you have opened the quest, including higher-level quests you could get help with.
+- New Plan view: the best item and enchant or armor kit for every slot at your target level.
+
 ## GearUpgrade 0.3.0
 - The plan view (Lv N) has a Target level box: a level 19 twink types 19 and gets the best gear for 19 from nearby dungeons (Dungeon Journal) and the auction house.
 
