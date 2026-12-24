@@ -8,7 +8,8 @@ local ADDON, R = ...
 local format, floor, min, max = string.format, math.floor, math.min, math.max
 
 R.PREP_MIN_DUNGEON_LEVEL = 55      -- dungeons whose range reaches at least this level
-R.BOSS_HIT_CAP = 9                 -- melee hit to stop missing level 63 bosses (Classic's number, not yet checked on Forever)
+R.BOSS_HIT_CAP = 8                 -- melee hit to stop missing level 63 bosses on Forever (one weapon; player guides
+                                   -- method.gg, conquestcapped.com, destructoid agree on 8%, Nov-Dec 2026; Classic was 9%)
 R.PREP_PER_SLOT = 3
 
 --- the level the "target" view plans for: 60 by default; a twink sets its cap (GearUpgradeDB.targetLevel)
@@ -34,7 +35,13 @@ end
 -- A quest's own level can be far above that (bring help); what matters is the level needed to take it and to equip it.
 local ALLIANCE_MASK, HORDE_MASK = 77, 178          -- Human, Dwarf, Night Elf, Gnome / Orc, Undead, Tauren, Troll
 local CLASS_BIT = { WARRIOR = 1, PALADIN = 2, HUNTER = 4, ROGUE = 8, PRIEST = 16, SHAMAN = 64, MAGE = 128, WARLOCK = 256, DRUID = 1024 }
-local function shares(a, b) return bit.band(a, b) ~= 0 end
+local function shares(a, b)          -- do two bit masks have a bit in common?
+    while a > 0 and b > 0 do
+        if a % 2 == 1 and b % 2 == 1 then return true end
+        a, b = floor(a / 2), floor(b / 2)
+    end
+    return false
+end
 
 local function questCandidates(add)
     local T = R.TargetLevel()
@@ -53,7 +60,9 @@ local function questCandidates(add)
                 local m = R.QUEST_REWARD_ITEMS[item]
                 -- weapons, shields and relics your class can never use aren't even looked up
                 local never = m and R.CanUse and (m[1] == 2 or m[2] >= 6) and not R.CanUse(m[1], m[2])
-                if m and m[3] <= T and not never then add(item, source) end
+                local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+                local exists = not instant or instant(item)          -- (not every classic reward is in this game)
+                if m and m[3] <= T and not never and exists then add(item, source) end
             end
         end
     end
@@ -95,26 +104,27 @@ local function weights60()
     local U = R.UserWeights and R.UserWeights()
     if U then return U end
     local spec = R.MySpec and R.MySpec()
-    if spec == "Holy" and T >= 40 and R.HolyWeights then return R.HolyWeights() end
     local _, class = UnitClass("player")
+    if spec == "Holy" and class == "PALADIN" and R.HolyWeights then return R.HolyWeights() end
     local className = class and (class:sub(1, 1) .. class:sub(2):lower()) or ""
-    local best, rank
-    for _, w in pairs((R.StatWeightSets and R.StatWeightSets() or {})) do
-        if w.Class == className and (w.MAX_LEVEL or 0) >= T and (w.MIN_LEVEL or 0) <= T then
-            local r = ((w.Spec == spec) and 0 or 2) + ((w.Kind == "Speedrun") and 0 or 1)
-            if not rank or r < rank then best, rank = w, r end
-        end
-    end
-    return best
+    return R.PickWeights(spec, className, T)
 end
+
+R.Weights60 = weights60
 
 local runner = CreateFrame("Frame")
 runner:Hide()
-local retries = {}
+local retries, again, waitUntil = {}, {}, nil
 
 local function step()
     for _ = 1, 15 do
         local c = table.remove(prep.items)
+        if not c and #again > 0 then
+            waitUntil = waitUntil or GetTime() + 1
+            if GetTime() < waitUntil then return end
+            waitUntil, prep.items, again = nil, again, {}
+            return
+        end
         if not c then
             prep.state = "done"
             if R.PrepChanged then R.PrepChanged() end
@@ -122,12 +132,12 @@ local function step()
         end
         prep.done = prep.done + 1
         local link = "item:" .. c.id
-        local ratio, slot, minLevel, gain, empty = R.WithWeights(prep.weights, R.CompareToWorn, link)
+        local ratio, slot, minLevel, gain, empty = R.WithWeights(prep.weights, R.At60, R.CompareToWorn, link)
         if ratio == nil and slot == "loading" then
             retries[c.id] = (retries[c.id] or 0) + 1
-            if retries[c.id] <= 40 then
+            if retries[c.id] <= 8 then
                 if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, c.id) end
-                table.insert(prep.items, 1, c)
+                again[#again + 1] = c                 -- (looked at again after a short wait: loading takes a moment)
                 prep.done = prep.done - 1
             end
         elseif ratio and ratio > 1.0 and (minLevel or 0) <= R.TargetLevel() then
@@ -174,20 +184,23 @@ function R.PrepStart()
     local listed = {}
     for _, c in ipairs(prep.items) do listed[c.id] = true end
     -- the auction house: what the gear scan found, any level up to 60
+    -- (not looked through yet this session: do that now, and build this list again when it's there)
     local scan = R.GearScan
     if scan and scan.state == "idle" and R.GearStart then R.GearStart() end
-    prep.wantAH = scan and scan.state == "scanning" or false
+    prep.auctions = scan and scan.at
     for _, r in ipairs(scan and scan.results or {}) do
         if (r.minLevel or 0) <= R.TargetLevel() and not listed[r.id] then prep.items[#prep.items + 1] = { id = r.id, source = "Auction house", cost = r.cost } end
     end
     prep.total, prep.done, prep.results, prep.spec = #prep.items, 0, {}, R.MySpec and R.MySpec()
-    wipe(retries)
+    wipe(retries) again, waitUntil = {}, nil
     prep.state = (#prep.items > 0) and "scanning" or "done"
     if #prep.items == 0 and not journal() then
         prep.why = "install the Dungeon Journal addon for dungeon loot"
     end
     runner:Show()
 end
+
+function R.GearDone() if prep.state ~= "idle" and prep.auctions ~= R.GearScan.at then R.PrepStart() end end
 
 --- the list: per slot, the best few (sorted by how much they add), slots in paper-doll order
 function R.PrepPicks()

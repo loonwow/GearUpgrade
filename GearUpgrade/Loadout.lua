@@ -123,14 +123,18 @@ function R.SwapDelta(link, slot)
     local new = stats(link)
     if not new then return nil end
     for k, v in pairs(new) do if type(v) == "number" then diff[k] = v end end
-    local function sub(l)
+    -- a weapon in the off hand counts for half its damage (Score.lua does the same)
+    local DPS = "ITEM_MOD_DAMAGE_PER_SECOND_SHORT"
+    local function part(k, v, s) return k == DPS and s == 17 and v * (R.OFFHAND_DPS or 1) or v end
+    if slot == 17 and diff[DPS] then diff[DPS] = part(DPS, diff[DPS], 17) end
+    local function sub(l, at)
         local s = stats(l)
-        if s then for k, v in pairs(s) do if type(v) == "number" then diff[k] = (diff[k] or 0) - v end end end
+        if s then for k, v in pairs(s) do if type(v) == "number" then diff[k] = (diff[k] or 0) - part(k, v, at) end end end
     end
     if slot then
-        sub(GetInventoryItemLink("player", slot))
+        sub(GetInventoryItemLink("player", slot), slot)
         local _, _, _, _, _, _, _, _, equipLoc = GetInfo(link)
-        if equipLoc == "INVTYPE_2HWEAPON" and slot ~= 17 then sub(GetInventoryItemLink("player", 17)) end
+        if equipLoc == "INVTYPE_2HWEAPON" and slot ~= 17 then sub(GetInventoryItemLink("player", 17), 17) end
     end
     local lin = 0
     for k, v in pairs(diff) do

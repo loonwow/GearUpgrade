@@ -20,7 +20,9 @@ R.GEAR_PER_FRAME = 8
 local scan = { state = "idle", results = {}, done = 0, total = 0 }
 R.GearScan = scan
 
-local function reserve() return ((GearUpgradeDB and GearUpgradeDB.gearReserve) or 10) * 10000 end
+-- gold kept back: your setting, else 10g, less on a low character (1g for every 5 levels), so a level 15 still sees its small buys
+function R.GearReserveGold() return GearUpgradeDB and GearUpgradeDB.gearReserve or min(10, floor((UnitLevel("player") or 60) / 5)) end
+local function reserve() return R.GearReserveGold() * 10000 end
 
 -- what is missing for the gear list, if anything
 -- auction prices: TradeSkillMaster first (with its desktop app the data is near-live), else Auctionator (prices from
@@ -62,7 +64,7 @@ R.GearPrice = price
 local rewardCache, rewardAt = nil, -1e9
 function R.QuestRewardUpgrades()
     if rewardCache and GetTime() - rewardAt < 30 then return rewardCache end
-    local out = {}
+    local out, pending = {}, false
     local QL = C_QuestLog
     if not (QL and QL.GetNumQuestLogEntries and QL.GetInfo and GetQuestLogItemLink) then rewardCache = out return out end
     for i = 1, QL.GetNumQuestLogEntries() do
@@ -70,22 +72,25 @@ function R.QuestRewardUpgrades()
         local qid = ok and info and not info.isHeader and info.questID
         if qid and info.level and info.level > 0 and info.level < UnitLevel("player") - 10 then qid = nil end   -- far below you: no upgrade there
         if qid then
+            local pick                               -- of a "choose one" quest only the best counts: it can fill just one slot
+            local function keep(k, e) if not out[k] or e.gain > out[k].gain then out[k] = e end end
             for _, kind in ipairs({ "reward", "choice" }) do
                 local count = kind == "reward" and GetNumQuestLogRewards or GetNumQuestLogChoices
                 local okN, n = pcall(count, qid)
                 for j = 1, (okN and tonumber(n) or 0) do
                     local okL, link = pcall(GetQuestLogItemLink, kind, j, qid)
                     if okL and type(link) == "string" then
-                        local ratio, slot, _, gain = R.CompareToWorn(link)
+                        local ratio, slot, _, gain, empty = R.CompareToWorn(link)
+                        if ratio == nil and slot == "loading" then pending = true end
                         if ratio and ratio >= R.GEAR_MIN_UPGRADE then
-                            local k = tostring(slot)
-                            if not out[k] or gain > out[k].gain then
-                                out[k] = { link = link, gain = gain, quest = info.title, questID = qid, choice = kind == "choice" }
-                            end
+                            local e = { link = link, gain = gain, empty = empty, quest = info.title, questID = qid, choice = kind == "choice" }
+                            if kind == "reward" then keep(tostring(slot), e)
+                            elseif not pick or gain > pick[2].gain then pick = { tostring(slot), e } end
                         end
                     end
                 end
             end
+            if pick then keep(pick[1], pick[2]) end
         end
     end
     -- quests you haven't taken yet but the route will have you pick up in this zone, whose rewards you've already
@@ -97,21 +102,26 @@ function R.QuestRewardUpgrades()
             local p = st.kind == "pickup" and st.points and st.points[1]
             local e = p and seen[st.questId]
             if e and e.items and R.ZoneOf and R.ZoneOf(p[4]) == here then
+                local pick                           -- (which ones are "choose one" isn't kept: count the best only)
                 for _, id in ipairs(e.items) do
                     local link = "item:" .. id
-                    local ratio, slot, _, gain = R.CompareToWorn(link)
+                    local ratio, slot, _, gain, empty = R.CompareToWorn(link)
                     if ratio and ratio >= R.GEAR_MIN_UPGRADE then
-                        local k = tostring(slot)
-                        if not out[k] or gain > out[k].gain then
-                            out[k] = { link = link, gain = gain, quest = st.name or ("quest " .. st.questId), questID = st.questId,
-                                       choice = true, notTaken = true }
+                        if not pick or gain > pick.gain then
+                            pick = { slot = tostring(slot), link = link, gain = gain, empty = empty, quest = st.name or ("quest " .. st.questId), questID = st.questId,
+                                     choice = true, notTaken = true }
                         end
                     end
                 end
+                if pick and (not out[pick.slot] or pick.gain > out[pick.slot].gain) then out[pick.slot] = pick end
             end
         end
     end
     rewardCache, rewardAt = out, GetTime()
+    if pending then
+        rewardAt = rewardAt - 28              -- good for 2 seconds only
+        if C_Timer then C_Timer.After(2.5, function() if R.GearChanged then R.GearChanged() end end) end
+    end
     return out
 end
 
@@ -146,6 +156,37 @@ local function upgrade(link)
     local ratio, slot, _, gain, empty = R.CompareToWorn(link)
     if ratio and ratio >= R.GEAR_MIN_UPGRADE then return ratio, slot, gain, empty end
     return nil, nil, nil, nil, (not ratio) and slot or nil    -- slot holds the reason when there's no ratio
+end
+
+-- Gear that needs a profession you don't have ("Requires Engineering (150)" on the tooltip) is no use to you, so
+-- it isn't offered. Unsure (no tooltip, or this client can't list your professions): the item stays in.
+local function myProfessions()
+    if not (GetProfessions and GetProfessionInfo) then return nil end
+    local have, n = {}, 0
+    local list = { GetProfessions() }          -- (a hole for each profession you don't have: ipairs would stop there)
+    for i = 1, 6 do
+        local idx = list[i]
+        local ok, name = idx, nil
+        if idx then ok, name = pcall(GetProfessionInfo, idx) end
+        if ok and type(name) == "string" then have[name:lower()] = true n = n + 1 end
+    end
+    return have
+end
+function R.ProfessionGateOK(link)
+    if not (link and C_TooltipInfo and C_TooltipInfo.GetHyperlink) then return true end
+    local have = myProfessions()
+    if not have then return true end
+    local ok, data = pcall(C_TooltipInfo.GetHyperlink, link)
+    for _, line in ipairs(ok and data and data.lines or {}) do
+        local t = line.leftText
+        if type(t) == "string" and not (issecretvalue and issecretvalue(t)) then
+            local prof = t:match("^Requires%s+(.-)%s*%(%d+%)%s*$")
+            if prof and prof ~= "" and not prof:lower():find("level", 1, true) and not have[prof:lower()] then
+                return false, prof
+            end
+        end
+    end
+    return true
 end
 
 local queue, retries, again, cands = {}, {}, {}, {}
@@ -218,14 +259,14 @@ local function step()
                    and (quality or 0) >= 2 and bind ~= 1
                    and (minLevel or 0) <= lvl + R.GEAR_LEVELS_ABOVE and (minLevel or 0) >= lvl - R.GEAR_LEVELS_BELOW then
                 local cost = price(id)
-                if cost then
+                if cost and R.ProfessionGateOK(link) then
                     local ratio, slot, gain, empty, why = upgrade(link)
                     if why == "loading" then
                         -- this item or what you wear isn't loaded yet: look again later instead of guessing
                         retries[id] = (retries[id] or 0) + 1
                         if retries[id] <= 5 then again[#again + 1] = id scan.done = scan.done - 1 end
                     elseif ratio then
-                        scan.results[#scan.results + 1] = { id = id, link = link, icon = icon, ratio = ratio, slot = slot,
+                        scan.results[#scan.results + 1] = { id = id, link = link, name = name, icon = icon, ratio = ratio, slot = slot,
                             gain = max(0.01, gain or 0), empty = empty,
                             equipLoc = equipLoc, cost = cost, minLevel = minLevel or 0 }
                     end
@@ -246,6 +287,7 @@ local function step()
     if #queue == 0 then
         table.sort(scan.results, function(a, b) return a.ratio > b.ratio end)
         scan.state, scan.at = "done", GetTime()
+        if R.GearDone then R.GearDone() end
         if R.GearChanged then R.GearChanged() end
         return true
     end
@@ -323,6 +365,24 @@ local function bestSet(bySlot, budget)
 end
 
 R.GearKnapsack = function(...) return bestSet(...) end
+R.EMPTY_SLOT_PRICE = 3        -- filling an empty slot may cost this many times what replacing something may
+--- a plan never holds a two-hander and something for the off hand: when it would, both ways are planned and the better one wins
+function R.HandsPlan(bySlot, make)
+    local plan = make(bySlot)
+    local mh = plan["16"]
+    if not (mh and mh.equipLoc == "INVTYPE_2HWEAPON" and plan["17"]) then return plan end
+    local noOff, no2H = {}, {}
+    for k, t in pairs(bySlot) do
+        if k ~= "17" then noOff[k] = t end
+        if k == "16" then
+            no2H[k] = {}
+            for _, r in ipairs(t) do if r.equipLoc ~= "INVTYPE_2HWEAPON" then table.insert(no2H[k], r) end end
+        else no2H[k] = t end
+    end
+    local function worth(p) local v = 0 for _, r in pairs(p) do v = v + (r.lin or r.gain or 0) end return v end
+    local a, b = make(noOff), make(no2H)
+    return worth(b) > worth(a) and b or a
+end
 R.GEAR_ALTERNATIVES = 3
 R.QUEST_COVERS = 0.8          -- a quest reward at least 80% as good as an item covers its slot
 R.gearPins = R.gearPins or {}      -- slot key -> item id you chose from the alternatives (this session)
@@ -330,7 +390,7 @@ R.gearPins = R.gearPins or {}      -- slot key -> item id you chose from the alt
 --- items you hid from the list (kept for this character)
 function R.GearHidden()
     GearUpgradeCharDB = GearUpgradeCharDB or {}
-    GearUpgradeCharDB.gearHidden = GearUpgradeCharDB.gearHidden or {}
+    if type(GearUpgradeCharDB.gearHidden) ~= "table" then GearUpgradeCharDB.gearHidden = {} end
     return GearUpgradeCharDB.gearHidden
 end
 local function choicesChanged()
@@ -345,6 +405,8 @@ function R.GearUnpin(slotKey) R.gearPins[slotKey] = nil choicesChanged() end
 -- upgrades you already own (in your bags, or your bank as last seen): { [slot key] = { r, ... } } at no cost.
 -- Worked out again when your bags, bank or gear change.
 local ownedCache, ownedEpoch = nil, 0
+local OWNED_TRIES = 5
+local ownedTries, ownedTimer = {}, false         -- items the game hasn't loaded: one shared timer, a few looks each, then left alone
 local function ownedUpgrades()
     if ownedCache then return ownedCache end
     local out, lvl = {}, UnitLevel("player")
@@ -355,8 +417,16 @@ local function ownedUpgrades()
             seen[o.link] = true
             local ratio, slot, minLevel, gain, empty = R.CompareToWorn(o.link)
             if ratio == nil and slot == "loading" then
-                -- not loaded yet: look again next time
-                C_Timer.After(2, function() ownedCache = nil ownedEpoch = ownedEpoch + 1 if R.GearChanged then R.GearChanged() end end)
+                -- not loaded yet: look again in a moment
+                ownedTries[o.link] = (ownedTries[o.link] or 0) + 1
+                if ownedTries[o.link] <= OWNED_TRIES and not ownedTimer then
+                    ownedTimer = true
+                    C_Timer.After(2, function()
+                        ownedTimer = false
+                        ownedCache = nil ownedEpoch = ownedEpoch + 1
+                        if R.GearChanged then R.GearChanged() end
+                    end)
+                end
             elseif ratio and ratio >= R.GEAR_MIN_UPGRADE and (minLevel or 0) <= lvl then
                 local name, link, quality, _, _, _, _, _, equipLoc, icon = ItemInfo(o.link)
                 local id = tonumber(o.link:match("item:(%d+)"))
@@ -401,7 +471,7 @@ function R.BankTip()
     if #list == 0 then return nil end
     local total = R.TotalScore and R.TotalScore() or 0
     local pct = total > 0 and format(" +%.1f%%", list[1].gain / total * 100) or ""
-    return format("|cff66ccffBank:|r take out %s%s%s", list[1].link, pct, #list > 1 and format(" (+%d more)", #list - 1) or "")
+    return format("|cff6fb3f2Bank:|r take out %s%s%s", list[1].link, pct, #list > 1 and format(" (+%d more)", #list - 1) or "")
 end
 
 -- when the bank opens, say what to take out (once per visit)
@@ -414,7 +484,7 @@ do
             if not ok or #list == 0 then return end
             local links = {}
             for i = 1, math.min(4, #list) do links[i] = list[i].link end
-            print(format("|cffffd100GearUpgrade:|r upgrades in your bank: %s", table.concat(links, ", ")))
+            print(format("|cfff2c14eGearUpgrade:|r upgrades in your bank: %s", table.concat(links, ", ")))
         end)
     end)
 end
@@ -428,7 +498,8 @@ function R.GearPicks()
     for _ in pairs(R.boughtSlots or {}) do nBought = nBought + 1 end
     local hidden, pins = R.GearHidden(), R.gearPins
     local minPct = (GearUpgradeDB and GearUpgradeDB.gearMinPct) or 1
-    local key = format("%d:%d:%s:%d:%d:%d:%d", floor(money / 10000), lvl, tostring(scan.at), #scan.results, R.gearEpoch or 0,
+    R.QuestRewardUpgrades()                -- (before the key: a newer quest list must mean a new plan)
+    local key = format("%d:%d:%s:%d:%d:%d:%d", floor(money / 100), lvl, tostring(scan.at), #scan.results, R.gearEpoch or 0,
         nBought, R.gearChoiceEpoch or 0) .. ":" .. tostring(rewardAt) .. R.GearPriceSource() .. ":" .. ownedEpoch .. ":" .. minPct .. ":" .. R.GearGoldPerPct()
     if planKey == key then return planCache[1], planCache[2], planCache[3] end
     local nowBySlot, bestBySlot, laterBySlot, allNow = {}, {}, {}, {}
@@ -437,19 +508,22 @@ function R.GearPicks()
     local total = R.TotalScore and R.TotalScore() or 0
     local minGain = total * minPct / 100
     local perPct = R.GearGoldPerPct()
+    local dropped = { small = 0, dear = 0, covered = 0, hidden = 0, bought = 0, money = 0 }
+    R.gearDropped = dropped
     for _, r in ipairs(scan.results) do
         local k = tostring(r.slot or r.equipLoc)
         local pct = total > 0 and r.gain / total * 100 or 0
         if minGain > 0 and not r.empty and r.gain < minGain then
-            -- a gain of a fraction of a percent: not worth the gold or the click
-        elseif not r.empty and total > 0 and (r.cost or 0) / 10000 > pct * perPct then
-            -- too dear for what it adds: while leveling, gear is replaced again soon (R.GearGoldPerPct)
+            dropped.small = dropped.small + 1         -- a gain of a fraction of a percent: not worth the gold or the click
+        elseif total > 0 and (r.cost or 0) / 10000 > pct * perPct * (r.empty and R.EMPTY_SLOT_PRICE or 1) then
+            -- too dear for what it adds: while leveling, gear is replaced again soon (R.GearGoldPerPct; an empty slot may cost more)
+            dropped.dear = dropped.dear + 1
         elseif R.boughtSlots and R.boughtSlots[k] then
-            -- bought this session and waiting in the mailbox: that slot is taken care of
+            dropped.bought = dropped.bought + 1       -- bought this session and waiting in the mailbox: that slot is taken care of
         elseif hidden[r.id] then
-            -- you hid this item: plan without it
+            dropped.hidden = dropped.hidden + 1       -- you hid this item: plan without it
         elseif quests[k] and quests[k].gain >= r.gain * R.QUEST_COVERS then
-            -- a quest in your log rewards something about as good for this slot: no need to buy
+            dropped.covered = dropped.covered + 1     -- a quest in your log rewards something about as good for this slot: no need to buy
         elseif r.minLevel <= lvl then
             nowBySlot[k] = nowBySlot[k] or {}
             allNow[k] = allNow[k] or {}
@@ -457,6 +531,7 @@ function R.GearPicks()
             local t = nowBySlot[k]
             -- an item you picked from the alternatives is the only option for its slot
             if r.cost <= money and (not pins[k] or pins[k] == r.id) then t[#t + 1] = r end
+            if r.cost > money then dropped.money = dropped.money + 1 end
             if not bestBySlot[k] or r.gain > bestBySlot[k].gain then bestBySlot[k] = r end
         elseif not laterBySlot[k] or r.gain > laterBySlot[k].gain then
             laterBySlot[k] = r
@@ -491,7 +566,7 @@ function R.GearPicks()
         end
     end
     -- the plan: the set of swaps worth the most to your character as a whole (hit cap included)
-    local plan = R.PlanSet and R.PlanSet(nowBySlot, money) or bestSet(nowBySlot, money)
+    local plan = R.HandsPlan(nowBySlot, function(t) return R.PlanSet and R.PlanSet(t, money) or bestSet(t, money) end)
     local picks, total = {}, 0
     local function value(k, r)
         if R.ValueInPlan then return R.ValueInPlan(plan, k, r) end
@@ -521,7 +596,7 @@ function R.GearPicks()
     -- the quest rewards themselves, so the slot doesn't just vanish from the list
     for k, q in pairs(quests) do
         picks[#picks + 1] = { item = { id = tonumber(q.link:match("item:(%d+)")) or 0, link = q.link, slot = tonumber(k),
-                                       gain = q.gain, cost = 0, minLevel = 0, ratio = 1.1,
+                                       gain = q.gain, empty = q.empty, cost = 0, minLevel = 0, ratio = 1.1,
                                        icon = (C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(tonumber(q.link:match("item:(%d+)")) or 0)) },
                               kind = "quest", value = q.gain, key = k, quest = q.quest, choice = q.choice, notTaken = q.notTaken }
     end
@@ -543,13 +618,37 @@ function R.GearPicks()
     local rank = { owned = 0, buy = 1, quest = 2, save = 3, later = 4 }
     table.sort(picks, function(a, b)
         if a.kind ~= b.kind then return rank[a.kind] < rank[b.kind] end
-        return (a.value or a.item.gain) > (b.value or b.item.gain)
+        local va, vb = (a.value or a.item.gain), (b.value or b.item.gain)
+        if a.kind == "buy" or a.kind == "save" or a.kind == "later" then
+            -- best value first: points gained per gold (a free-ish item counts as 0.1g), so a good cheap upgrade
+            -- isn't buried under a big, dear one
+            va = va / max((a.item.cost or 0) / 10000, 0.1)
+            vb = vb / max((b.item.cost or 0) / 10000, 0.1)
+        end
+        return va > vb
     end)
     planCache, planKey = { picks, money, total }, key
     return picks, money, total
 end
 
--- (shown in the panel's Gear tab, UI.lua)
+--- why nothing is under "Buy now", in one line (nil while there is something, or before a scan)
+function R.GearWhyEmpty()
+    if scan.state ~= "done" then return nil end
+    local d = R.gearDropped or {}
+    if (scan.total or 0) == 0 then return "Nothing for your level and class is listed on the auction house right now." end
+    if #scan.results == 0 then return format("Nothing on the auction house beats what you wear (%d items checked).", scan.total) end
+    local why = {}
+    local function add(n, one, many) if (n or 0) > 0 then why[#why + 1] = format(n == 1 and one or many, n) end end
+    add(d.dear, "%d costs too much for what it adds", "%d cost too much for what they add")
+    add(d.money, "%d is over your gold or budget", "%d are over your gold or budget")
+    add(d.small, "%d adds too little", "%d add too little")
+    add(d.covered, "%d is covered by a quest reward", "%d are covered by quest rewards")
+    add(d.hidden, "%d is hidden by you", "%d are hidden by you")
+    if #why == 0 then return "Nothing to buy at your level right now." end
+    return "Nothing to buy now: " .. table.concat(why, ", ") .. "."
+end
+
+-- (shown in the window, GearUI.lua)
 --- the most gold an upgrade may cost per 1% it adds (your gear's total score). While leveling, gear is replaced
 --- within a few levels, so a big upgrade at a big price (an epic off the auction house) usually isn't worth it.
 --- Default: a tenth of your level in gold per 1% (5.2g at 52: a 10% upgrade for up to 52g); /gearup value <gold>.
@@ -560,7 +659,7 @@ function R.GearGoldPerPct()
 end
 function R.GearReserve() return reserve() end
 --- what the plan may spend: your gold minus the reserve, and never more than your budget (if you set one)
-function R.GearBudget() return GearUpgradeDB and GearUpgradeDB.gearBudget end      -- in gold, nil = no limit
+function R.GearBudget() return GearUpgradeDB and tonumber(GearUpgradeDB.gearBudget) end      -- in gold, nil = no limit
 function R.GearSpendable()
     local m = max(0, (GetMoney() or 0) - reserve())
     local b = R.GearBudget()
@@ -573,7 +672,7 @@ function R.GearTip()
     if scan.state ~= "done" then return nil end
     local n = 0
     for _, p in ipairs((R.GearPicks())) do if p.kind == "buy" then n = n + 1 end end
-    if n > 0 then return format("|cff33ff33Gear:|r %d affordable upgrade%s on the AH  |cff707070/gearup gear|r", n, n > 1 and "s" or "") end
+    if n > 0 then return format("|cff5fd08aGear:|r %d affordable upgrade%s on the AH", n, n > 1 and "s" or "") end
 end
 
 -- scan again when it could have changed: a new level, new gear (prices change with TSM's own updates)

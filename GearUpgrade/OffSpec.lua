@@ -18,6 +18,8 @@ local SLOT_FOR = {
 local off = { state = "idle", results = {}, done = 0, total = 0 }
 R.OffSpecScan = off
 local queue, base, weights = {}, {}, nil
+local twoHander = false                               -- your best owned set for that spec uses a two-hander
+local tries, again, waitUntil = {}, {}, nil          -- items the game hasn't loaded yet: asked for, and looked at again
 
 --- the budget for these, in copper (setting "offspecBudget", gold; default 5)
 function R.OffSpecBudget() return ((GearUpgradeDB and GearUpgradeDB.offspecBudget) or 5) * 10000 end
@@ -26,23 +28,38 @@ local function step()
     local lvl = UnitLevel("player")
     for _ = 1, R.OFFSPEC_PER_FRAME do
         local id = table.remove(queue)
+        if not id and #again > 0 then
+            waitUntil = waitUntil or GetTime() + 1
+            if GetTime() < waitUntil then return end
+            for i, v in ipairs(again) do queue[i] = v end
+            again, waitUntil = {}, nil
+            return
+        end
         if not id then break end
         off.done = off.done + 1
         local name, link, quality, _, minLevel, _, _, _, equipLoc, icon, _, classID, subClassID, bind
         -- only items worth a lookup (listed now, wearable, in range): the same cheap test the gear scan uses
         if not R.GearWorthLoading or R.GearWorthLoading(id, lvl) then
             name, link, quality, _, minLevel, _, _, _, equipLoc, icon, _, classID, subClassID, bind = ItemInfo(id)
+            if not name and (tries[id] or 0) < 4 then
+                tries[id] = (tries[id] or 0) + 1
+                if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
+                again[#again + 1] = id
+                off.done = off.done - 1
+            end
         end
         local slots = name and SLOT_FOR[equipLoc]
         if slots and (quality or 0) >= 2 and bind ~= 1 and (minLevel or 0) <= lvl
            and R.WithWeights(weights, R.CanUse, classID, subClassID, equipLoc) then
             local cost = R.GearPrice(id)
-            if cost and cost <= R.OffSpecBudget() then
+            if cost and cost <= R.OffSpecBudget() and (not R.ProfessionGateOK or R.ProfessionGateOK(link)) then
                 local score = R.WithWeights(weights, R.ItemScore, link)
                 if score then
                     -- against the weaker of its slots (rings, trinkets)
                     local slot, b = nil, math.huge
                     for _, sl in ipairs(slots) do if (base[sl] or 0) < b then slot, b = sl, base[sl] or 0 end end
+                    -- a two-hander also takes the place of the off hand
+                    if equipLoc == "INVTYPE_2HWEAPON" and not twoHander then b = b + (base[17] or 0) end
                     local gain = score - b
                     if gain > 0 and (b <= 0 or score / b >= R.OFFSPEC_MIN) then
                         off.results[#off.results + 1] = { id = id, link = link, icon = icon, slot = slot, gain = gain,
@@ -52,7 +69,7 @@ local function step()
             end
         end
     end
-    if #queue == 0 then
+    if #queue == 0 and #again == 0 then
         off.state, off.at = "done", GetTime()
         if R.GearChanged then R.GearChanged() end
         return true
@@ -72,14 +89,17 @@ function R.OffSpecStart()
     local spec = R.OtherSpec and R.OtherSpec()
     if not spec then off.state, off.why = "blocked", "no other spec" return false end
     if not (R.HasPrices and R.HasPrices() and R.GEAR_IDS) then off.state, off.why = "blocked", "needs auction prices (TradeSkillMaster or Auctionator)" return false end
-    local set, w = R.BestOwnedSet(spec)
+    local set, w, _, unknown = R.BestOwnedSet(spec)
     if not set then off.state, off.why = "blocked", "no weights for " .. spec return false end
     weights = w
     wipe(base)
     for slot, o in pairs(set) do base[slot] = o.score or 0 end
     -- a two-hander in the set fills the off hand too
-    if set[16] and set[16].equipLoc == "INVTYPE_2HWEAPON" then base[17] = math.huge end
-    wipe(queue)
+    twoHander = set[16] ~= nil and set[16].equipLoc == "INVTYPE_2HWEAPON"
+    if twoHander then base[17] = math.huge end
+    -- worn items that aren't loaded yet: nothing to compare with, so no advice for those slots
+    for slot in pairs(unknown or {}) do base[slot] = math.huge end
+    wipe(queue) wipe(tries) again, waitUntil = {}, nil
     for i = 1, #R.GEAR_IDS do queue[i] = R.GEAR_IDS[i] end
     off.results, off.done, off.total, off.state, off.spec, off.level = {}, 0, #queue, "scanning", spec, UnitLevel("player")
     runner:Show()
@@ -99,7 +119,7 @@ function R.OffSpecPicks()
         table.sort(t, function(a, b) return a.gain > b.gain end)
         while #t > 8 do table.remove(t) end
     end
-    local plan = R.GearKnapsack(bySlot, R.OffSpecBudget())
+    local plan = R.HandsPlan(bySlot, function(b) return R.GearKnapsack(b, R.OffSpecBudget()) end)
     local picks, spent = {}, 0
     for _, r in pairs(plan) do picks[#picks + 1] = r spent = spent + r.cost end
     table.sort(picks, function(a, b) return a.gain > b.gain end)

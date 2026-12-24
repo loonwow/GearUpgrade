@@ -109,66 +109,128 @@ function R.OwnedGear()
 end
 
 -- ------------------------------------------------------------------ the best set ---
---- the best set of what you own for a spec: { [slot] = owned entry with .score }
+local wanted, waiting = {}, false          -- items the game hasn't loaded: one shared timer, a few looks each, then left alone
+local WANT_TRIES = 5
+--- ask for an item and look again in a moment; true while there is still a reason to wait for it
+local function wait(link)
+    wanted[link] = (wanted[link] or 0) + 1
+    if wanted[link] > WANT_TRIES then return false end
+    if C_Item and C_Item.RequestLoadItemDataByID then
+        pcall(C_Item.RequestLoadItemDataByID, tonumber(link:match("item:(%d+)")) or link)
+    end
+    if not waiting then
+        waiting = true
+        C_Timer.After(2, function()
+            waiting = false
+            if R.GearChanged then R.GearChanged() end
+        end)
+    end
+    return true
+end
+
+--- is o worth changing to from what is there now? What you wear wins ties and near-ties.
+local function better(o, now)
+    if not o or o.score <= 0 then return false end
+    if not now or now.score <= 0 then return true end
+    return o.score >= now.score * (R.GEAR_MIN_UPGRADE or 1.03)
+end
+local function fits(o, slot)
+    for _, s in ipairs(SLOT_FOR[o.equipLoc]) do if s == slot then return true end end
+    return false
+end
+
+--- the best set of what you own for a spec: { [slot] = owned entry with .score }, the weights, whether something is still
+--- loading, and { [slot] = true } for worn items that couldn't be scored yet (no advice for those slots)
 function R.BestOwnedSet(spec)
-    local w = R.SpecWeights and R.SpecWeights(spec)
+    -- your own spec: the same weights as the Buy list (armor setting, spell damage, measured stats)
+    local w = R.MySpec and R.MySpec() == spec and R.Weights and R.Weights() or R.SpecWeights and R.SpecWeights(spec)
     if not w then return nil end
-    local owned = R.OwnedGear()
-    local cands = {}
-    for _, o in ipairs(owned) do
-        local _, _, _, _, minLevel, _, _, _, equipLoc, _, _, classID, subClassID = GetInfo(o.link)
+    local cands, worn, unknown, loading = {}, {}, {}, false
+    for _, o in ipairs((R.OwnedGear())) do
+        local name, _, _, _, minLevel, _, _, _, equipLoc, _, _, classID, subClassID = GetInfo(o.link)
         local slots = equipLoc and SLOT_FOR[equipLoc]
-        if slots and (minLevel or 0) <= UnitLevel("player")
-           and R.WithWeights(w, R.CanUse, classID, subClassID, equipLoc) then
-            local score = R.WithWeights(w, R.ItemScore, o.link)
+        local score
+        -- what you wear always counts, also when it is lighter armor than this spec looks for
+        if slots and (o.where == "worn" or ((minLevel or 0) <= UnitLevel("player")
+           and R.WithWeights(w, R.CanUse, classID, subClassID, equipLoc))) then
+            score = R.WithWeights(w, R.ItemScore, o.link)
             if score then
                 o.score, o.equipLoc = score, equipLoc
                 cands[#cands + 1] = o
+                if o.where == "worn" then worn[o.slot] = o end
             end
         end
+        if not name or (slots and o.where == "worn" and not score) then
+            if wait(o.link) then loading = true end
+            if o.where == "worn" then unknown[o.slot] = true end
+        else wanted[o.link] = nil end
     end
-    table.sort(cands, function(a, b) return a.score > b.score end)
+    -- best first; on a tie, what you wear
+    for i, o in ipairs(cands) do o.order = i end
+    table.sort(cands, function(a, b)
+        if a.score ~= b.score then return a.score > b.score end
+        return a.order < b.order
+    end)
     local set, used = {}, {}
-    local function take(slot, o) set[slot] = o used[o] = true end
-    for _, slot in ipairs({ 1, 2, 3, 5, 6, 7, 8, 9, 10, 15, 18, 11, 12, 13, 14 }) do
+    for slot, o in pairs(worn) do if slot ~= 16 and slot ~= 17 then set[slot] = o used[o] = true end end
+    for _, slot in ipairs({ 1, 2, 3, 5, 6, 7, 8, 9, 10, 15, 18, 11, 13 }) do
+        local twin = (slot == 11 or slot == 13) and slot + 1 or nil
         for _, o in ipairs(cands) do
-            if not used[o] then
-                local ok = false
-                for _, s in ipairs(SLOT_FOR[o.equipLoc]) do if s == slot then ok = true end end
-                if ok then take(slot, o) break end
+            if not used[o] and o.where ~= "worn" and fits(o, slot) then
+                -- rings and trinkets: in place of the weaker of the two
+                local at = not unknown[slot] and slot or nil
+                if twin and not unknown[twin] and (not at or (set[at] and set[at].score or 0) > (set[twin] and set[twin].score or 0)) then at = twin end
+                if not at or not better(o, set[at]) then break end
+                set[at] = o used[o] = true
+                if not twin then break end
             end
         end
     end
     -- hands: a two-hander, or the best main hand plus off hand, whichever adds up to more
-    local best2h, bestMH, bestOH
-    for _, o in ipairs(cands) do
-        if not used[o] then
-            if o.equipLoc == "INVTYPE_2HWEAPON" then best2h = best2h or o
-            elseif (o.equipLoc == "INVTYPE_WEAPON" or o.equipLoc == "INVTYPE_WEAPONMAINHAND") and not bestMH then bestMH = o
-            end
-        end
+    if unknown[16] or unknown[17] then
+        set[16], set[17] = worn[16], worn[17]
+        return set, w, loading, unknown
     end
-    for _, o in ipairs(cands) do
-        if not used[o] and o ~= bestMH and (o.equipLoc == "INVTYPE_SHIELD" or o.equipLoc == "INVTYPE_HOLDABLE"
-           or o.equipLoc == "INVTYPE_WEAPONOFFHAND") then bestOH = bestOH or o end
+    local function offScore(o)       -- (a weapon here does half its damage, so it is scored again for this hand)
+        o.offScore = o.offScore or R.WithWeights(w, R.ItemScore, o.link, true) or o.score
+        return o.offScore
     end
-    local pair = (bestMH and bestMH.score or 0) + (bestOH and bestOH.score or 0)
-    if best2h and best2h.score >= pair then take(16, best2h)
+    local w16, w17 = worn[16], worn[17]
+    local worn2h = w16 and w16.equipLoc == "INVTYPE_2HWEAPON"
+    local best2h, bestOH = worn2h and w16 or nil, w17
+    local bestMH = w16 and not worn2h and w16 or nil
+    for _, o in ipairs(cands) do
+        if o.equipLoc == "INVTYPE_2HWEAPON" then
+            if better(o, best2h) then best2h = o end
+        elseif (o.equipLoc == "INVTYPE_WEAPON" or o.equipLoc == "INVTYPE_WEAPONMAINHAND") and better(o, bestMH) then bestMH = o end
+    end
+    if bestOH == bestMH then bestOH = nil end
+    for _, o in ipairs(cands) do
+        if o ~= bestMH and o ~= bestOH and (o.equipLoc == "INVTYPE_SHIELD" or o.equipLoc == "INVTYPE_HOLDABLE"
+           or o.equipLoc == "INVTYPE_WEAPONOFFHAND" or (o.equipLoc == "INVTYPE_WEAPON" and R.CanDual()))
+           and better({ score = offScore(o) }, bestOH and { score = offScore(bestOH) }) then bestOH = o end
+    end
+    local pair = (bestMH and bestMH.score or 0) + (bestOH and offScore(bestOH) or 0)
+    local two = best2h and best2h.score or 0
+    -- changing between the two styles needs a real gain as well
+    local use2h
+    if worn2h then use2h = not better({ score = pair }, { score = two })
+    elseif w16 or w17 then use2h = better({ score = two }, { score = pair })
+    else use2h = best2h ~= nil and two >= pair end
+    if use2h then set[16] = best2h
     else
-        if bestMH then take(16, bestMH) end
-        if bestOH then take(17, bestOH) end
+        set[16] = bestMH
+        if bestOH then bestOH.score = offScore(bestOH) set[17] = bestOH end
     end
-    return set, w
+    return set, w, loading, unknown
 end
 
---- what to change for a spec: { slot, item = owned entry, worn = link or nil }, plus whether a bank copy exists
+--- what to change for a spec: { slot, item = owned entry, worn = link or nil }, plus whether a bank copy exists,
+--- the weights, and whether some of your items are still loading
 function R.SwapList(spec)
-    local set, w = R.BestOwnedSet(spec)
+    local set, w, loading = R.BestOwnedSet(spec)
     if not set then return {}, nil end
     local out = {}
-    local wornIs2h
-    local wl16 = GetInventoryItemLink("player", 16)
-    if wl16 then local _, _, _, _, _, _, _, _, loc = GetInfo(wl16) wornIs2h = loc == "INVTYPE_2HWEAPON" end
     for _, slot in ipairs(GEAR_SLOTS) do
         local o = set[slot]
         if o and o.where ~= "worn" then
@@ -178,7 +240,7 @@ function R.SwapList(spec)
         end
     end
     local _, hasBank = bankItems()
-    return out, hasBank, w
+    return out, hasBank, w, loading
 end
 
 --- your other spec (Ret <-> Holy), or nil
@@ -204,7 +266,7 @@ ev:SetScript("OnEvent", function(_, event)
             lastSpec = spec
             local ok, list = pcall(R.SwapList, spec)
             if ok and list and #list > 0 then
-                print(format("|cffffd100GearUpgrade:|r now %s. %d gear swap%s from your bags and bank: Gear tab > Swap, or /gearup swap",
+                print(format("|cfff2c14eGearUpgrade:|r now %s. %d gear swap%s from your bags and bank: /gearup, then Swap",
                     spec, #list, #list > 1 and "s" or ""))
             end
         end

@@ -1,4 +1,4 @@
-GearUpgrade 0.4.0 - what it needs (split out of QuestRoute's Gear tab; being tested in game)
+GearUpgrade 0.4.1 - what it needs (split out of QuestRoute's Gear tab; being tested in game)
 
 INSTALL: copy the "GearUpgrade" folder into  World of Warcraft\_forever_\Interface\AddOns\  and restart the game.
 Open with the minimap button or /gearup (also /gu).

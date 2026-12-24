@@ -46,7 +46,7 @@ function R.RatingPerPct(key, link, value)
     if cr and GetCombatRating and GetCombatRatingBonus then
         local ok, rating = pcall(GetCombatRating, cr)
         local ok2, bonus = pcall(GetCombatRatingBonus, cr)
-        if ok and ok2 and type(rating) == "number" and type(bonus) == "number" and rating > 0 and bonus > 0 then
+        if ok and ok2 and not (issecretvalue and (issecretvalue(rating) or issecretvalue(bonus))) and type(rating) == "number" and type(bonus) == "number" and rating > 0 and bonus > 0 then
             perPct[key] = rating / bonus
             return perPct[key]
         end
@@ -212,6 +212,12 @@ function R.ItemStats(link)
         local v = out[from]
         if v and out[to] == nil then out[to] = v out[from] = nil end
     end
+    -- a bow, gun, wand or thrown weapon: its damage is worth something else than your melee weapon's (RestedXP keeps two weights too)
+    local _, _, _, loc = ((C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant or function() end)(link)
+    if (loc == "INVTYPE_RANGED" or loc == "INVTYPE_RANGEDRIGHT" or loc == "INVTYPE_THROWN") and out.ITEM_MOD_DAMAGE_PER_SECOND_SHORT then
+        out.ITEM_MOD_DAMAGE_PER_SECOND_SHORT_RANGED = out.ITEM_MOD_DAMAGE_PER_SECOND_SHORT
+        out.ITEM_MOD_DAMAGE_PER_SECOND_SHORT = nil
+    end
     -- slow weapons for specs whose attacks hit for weapon damage per swing (Ret: Holy Strike, Seal of Command)
     local dps = out.ITEM_MOD_DAMAGE_PER_SECOND_SHORT
     if dps and R.SpeedShare() then
@@ -233,20 +239,44 @@ local SPECS = {
     DRUID = { "Balance", "Feral Combat", "Restoration" },
 }
 
+-- no talent points yet: the spec most people level as
+local LEVELING = { WARRIOR = "Arms", PALADIN = "Retribution", HUNTER = "Beast Mastery", ROGUE = "Combat", PRIEST = "Shadow",
+    SHAMAN = "Enhancement", MAGE = "Frost", WARLOCK = "Affliction", DRUID = "Feral Combat" }
+local MIN_POINTS = 10      -- a first point or two says little about how you play: until then, the leveling spec
 function mySpec()   -- (declared near the top)
     local _, class = UnitClass("player")
     local names = SPECS[class] or {}
-    local best, bestPts = nil, -1
+    -- the spec you picked yourself (Gear tab, "change"), if any
+    local own = GearUpgradeCharDB and GearUpgradeCharDB.spec
+    if own then for _, n in ipairs(names) do if n == own then return n, class end end end
+    local best, bestPts, all = nil, -1, 0
+    local pts3 = R.TalentPoints and R.TalentPoints()
+    for i, p in ipairs(pts3 or {}) do all = all + p if p > bestPts then best, bestPts = names[i], p end end
+    if pts3 then return all >= MIN_POINTS and best or LEVELING[class] or names[1], class end
     for tab = 1, (GetNumTalentTabs and GetNumTalentTabs() or 0) do
         local a, b, c = GetTalentTabInfo(tab)
         -- the points spent are the 3rd value on Classic clients, the 5th on newer ones
         local pts = (type(c) == "number" and c) or select(5, GetTalentTabInfo(tab)) or 0
-        if type(pts) == "number" and pts > bestPts then best, bestPts = names[tab], pts end
+        if type(pts) == "number" then all = all + pts if pts > bestPts then best, bestPts = names[tab], pts end end
     end
-    if bestPts <= 0 then
-        best = (class == "PALADIN" and "Retribution") or (class == "WARRIOR" and "Arms") or names[1]   -- leveling default
+    if all < MIN_POINTS then
+        best = LEVELING[class] or names[1]
     end
     return best, class
+end
+
+--- the Gear tab's "change": automatic, then each spec of your class in turn. Kept per character.
+function R.NextSpec()
+    local _, class = UnitClass("player")
+    local names = SPECS[class] or {}
+    GearUpgradeCharDB = GearUpgradeCharDB or {}
+    local at = 0
+    for i, n in ipairs(names) do if n == GearUpgradeCharDB.spec then at = i end end
+    GearUpgradeCharDB.spec = names[at + 1]           -- (past the last one: nil, automatic again)
+    if R.SpecChanged then R.SpecChanged() end
+    if R.GearStart then R.GearStart() end
+    if R.GearChanged then R.GearChanged() end
+    return GearUpgradeCharDB.spec
 end
 
 local weightCache, weightKey
@@ -266,15 +296,17 @@ function R.WantsHeavy()
     end
     return heavySpec() and d.heavyOnly ~= false
 end
+--- how much armor counts when you haven't set it: twice for Retribution, three times for the other melee specs
+function R.ArmorDefault() return mySpec() == "Retribution" and 2 or 3 end
 --- how much more armor counts for a melee spec (Settings; 1 = RestedXP's own weight)
 function R.ArmorMult()
     local d = GearUpgradeDB or {}
-    return heavySpec() and (d.armorMult or 3) or 1
+    return heavySpec() and (d.armorMult or R.ArmorDefault()) or 1
 end
 
 -- ------------------------------------------------------------------ Holy ---
 -- RestedXP has no Holy Paladin weights, only Retribution. These are built from your own healing in ManaLog
--- (471 healing fights, levels 35-45, read on Dec 11), in units of "+1 healing":
+-- , in units of "+1 healing":
 --   +1 healing  = heals a minute x the share of +healing each heal gets x what isn't overheal
 --   1% crit     = half a heal more on 1% of heals (crits heal 150%), plus Illumination's mana back
 --   1 mp5       = 12 mana a minute;  1 Spirit = Spirit regen while casting 70% of the time (Reverence 30%)
@@ -300,7 +332,7 @@ function R.HolyWeights()
     local int = (15 * h.dry_share / h.fight_minutes * hpm) / unit + crit / h.int_per_crit
     local per = R.RatingPerPct and R.RatingPerPct("ITEM_MOD_CRIT_RATING_SHORT") or 14
     return {
-        Title = "Holy (from your ManaLog healing)", Spec = "Holy", Kind = "Healer", Class = "Paladin",
+        Title = ml and ml.healPerMana and "Holy (from your ManaLog healing)" or "Holy (GearUpgrade estimate)", Spec = "Holy", Kind = "Healer", Class = "Paladin",
         ITEM_MOD_SPELL_HEALING_DONE = 1, STAT_SPELLDAMAGE = 1, ITEM_MOD_SPELL_POWER_SHORT = 1,
         ITEM_MOD_CRIT_RATING_SHORT = crit,                 -- in % (converted from rating first)
         ITEM_MOD_CRIT_SPELL_RATING_SHORT = crit / per,     -- left as rating: weight per rating point
@@ -325,6 +357,7 @@ end
 local function melee(extra)
     local t = { ITEM_MOD_STRENGTH_SHORT = 1, ITEM_MOD_AGILITY_SHORT = 0.6, ITEM_MOD_ATTACK_POWER_SHORT = 0.5,
         ITEM_MOD_CRIT_RATING_SHORT = 12, ITEM_MOD_HIT_RATING_SHORT = 12, ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 3.5,
+        ITEM_MOD_DAMAGE_PER_SECOND_SHORT_RANGED = 0.3,
         ITEM_MOD_STAMINA_SHORT = 0.3, RESISTANCE0_NAME = 0.01 }
     for k, v in pairs(extra or {}) do t[k] = v end
     return t
@@ -332,6 +365,7 @@ end
 local function agile(extra)
     local t = { ITEM_MOD_AGILITY_SHORT = 1, ITEM_MOD_STRENGTH_SHORT = 0.5, ITEM_MOD_ATTACK_POWER_SHORT = 0.5,
         ITEM_MOD_CRIT_RATING_SHORT = 11, ITEM_MOD_HIT_RATING_SHORT = 12, ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 3,
+        ITEM_MOD_DAMAGE_PER_SECOND_SHORT_RANGED = 0.3,
         ITEM_MOD_STAMINA_SHORT = 0.3, RESISTANCE0_NAME = 0.01 }
     for k, v in pairs(extra or {}) do t[k] = v end
     return t
@@ -339,13 +373,17 @@ end
 local function caster(extra)
     local t = { ITEM_MOD_SPELL_POWER_SHORT = 1, STAT_SPELLDAMAGE = 1, ITEM_MOD_SPELL_DAMAGE_DONE = 1,
         ITEM_MOD_INTELLECT_SHORT = 0.4, ITEM_MOD_SPIRIT_SHORT = 0.25, ITEM_MOD_POWER_REGEN0_SHORT = 1,
+        ITEM_MOD_DAMAGE_PER_SECOND_SHORT_RANGED = 1.5,     -- (a wand while leveling)
+        ITEM_MOD_CRIT_SPELL_RATING_SHORT = 9 / 14, ITEM_MOD_HIT_SPELL_RATING_SHORT = 10 / 14,   -- per rating point
         ITEM_MOD_STAMINA_SHORT = 0.3, RESISTANCE0_NAME = 0.005 }
     for k, v in pairs(extra or {}) do t[k] = v end
     return t
 end
 local function healer(extra)
-    local t = { ITEM_MOD_SPELL_HEALING_DONE = 1, ITEM_MOD_SPELL_POWER_SHORT = 1, STAT_SPELLDAMAGE = 0.3,
+    local t = { ITEM_MOD_SPELL_HEALING_DONE = 1, ITEM_MOD_SPELL_POWER_SHORT = 1, STAT_SPELLDAMAGE = 1,
+        ITEM_MOD_CRIT_SPELL_RATING_SHORT = 6 / 14,
         ITEM_MOD_INTELLECT_SHORT = 0.5, ITEM_MOD_SPIRIT_SHORT = 0.4, ITEM_MOD_POWER_REGEN0_SHORT = 1.2,
+        ITEM_MOD_DAMAGE_PER_SECOND_SHORT_RANGED = 0.5,
         ITEM_MOD_STAMINA_SHORT = 0.25, RESISTANCE0_NAME = 0.005 }
     for k, v in pairs(extra or {}) do t[k] = v end
     return t
@@ -365,11 +403,14 @@ R.BUILTIN_WEIGHTS = {
     set("Shaman", "Elemental", caster()), set("Shaman", "Restoration", healer()),
     set("Rogue", "Combat", agile(), true), set("Rogue", "Assassination", agile()), set("Rogue", "Subtlety", agile()),
     set("Hunter", "Beast Mastery", agile({ ITEM_MOD_RANGED_ATTACK_POWER_SHORT = 0.45, ITEM_MOD_ATTACK_POWER_SHORT = 0.1,
-        ITEM_MOD_STRENGTH_SHORT = 0, ITEM_MOD_INTELLECT_SHORT = 0.3, ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 2.5 }), true),
+        ITEM_MOD_STRENGTH_SHORT = 0, ITEM_MOD_INTELLECT_SHORT = 0.3, ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 0.5,
+        ITEM_MOD_DAMAGE_PER_SECOND_SHORT_RANGED = 2.5 }), true),
     set("Hunter", "Marksmanship", agile({ ITEM_MOD_RANGED_ATTACK_POWER_SHORT = 0.45, ITEM_MOD_ATTACK_POWER_SHORT = 0.1,
-        ITEM_MOD_STRENGTH_SHORT = 0, ITEM_MOD_INTELLECT_SHORT = 0.3, ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 2.5 })),
+        ITEM_MOD_STRENGTH_SHORT = 0, ITEM_MOD_INTELLECT_SHORT = 0.3, ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 0.5,
+        ITEM_MOD_DAMAGE_PER_SECOND_SHORT_RANGED = 2.5 })),
     set("Hunter", "Survival", agile({ ITEM_MOD_RANGED_ATTACK_POWER_SHORT = 0.45, ITEM_MOD_ATTACK_POWER_SHORT = 0.1,
-        ITEM_MOD_STRENGTH_SHORT = 0, ITEM_MOD_INTELLECT_SHORT = 0.3, ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 2.5 })),
+        ITEM_MOD_STRENGTH_SHORT = 0, ITEM_MOD_INTELLECT_SHORT = 0.3, ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 0.5,
+        ITEM_MOD_DAMAGE_PER_SECOND_SHORT_RANGED = 2.5 })),
     set("Druid", "Feral Combat", agile({ ITEM_MOD_STRENGTH_SHORT = 0.9, ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 0 }), true),
     set("Druid", "Balance", caster()), set("Druid", "Restoration", healer()),
     set("Mage", "Frost", caster(), true), set("Mage", "Fire", caster()), set("Mage", "Arcane", caster()),
@@ -377,6 +418,33 @@ R.BUILTIN_WEIGHTS = {
     set("Warlock", "Destruction", caster()),
     set("Priest", "Shadow", caster(), true), set("Priest", "Holy", healer()), set("Priest", "Discipline", healer()),
 }
+-- how well a weight set fits a spec, 0 best: its own speedrun set, one that is for the whole class (RestedXP has no spec on
+-- its Warrior, Rogue and Hunter sets: damage weights, no good for a healer or a tank), then anything of the class
+local NOT_DAMAGE = { Protection = true, Holy = true, Restoration = true }
+local function fit(w, spec)
+    local s = type(w.Spec) == "string" and w.Spec:match("^%s*(.-)%s*$") or nil      -- (RestedXP writes "Discipline ")
+    local r = s == spec and 0 or (s == nil and not NOT_DAMAGE[spec]) and 2 or 6
+    return r + ((w.Kind == "Speedrun") and 0 or 1)
+end
+--- the best set for this spec and level: RestedXP's, or GearUpgrade's own estimate where RestedXP only has other specs
+function R.PickWeights(spec, className, level)
+    local function best(sets)
+        local b, rank
+        for _, w in pairs(sets) do
+            if w.Class == className and (w.MIN_LEVEL or 0) <= level and level <= (w.MAX_LEVEL or 60) then
+                local r = fit(w, spec)
+                if not rank or r < rank or (r == rank and tostring(w.Title) < tostring(b.Title)) then b, rank = w, r end
+            end
+        end
+        return b, rank
+    end
+    local w, r = best(R.StatWeightSets())
+    if not r or r >= 6 then
+        local own, ro = best(R.BUILTIN_WEIGHTS)
+        if ro and ro < (r or 99) then return own end
+    end
+    return w
+end
 --- the weight sets to choose from: RestedXP's when it's loaded, else the built-in estimates
 -- ---------------------------------------------------------------- Pawn ---
 -- Weights from your own Pawn scales (Pawn keeps them in PawnCommon.Scales). Pawn's stat names are mapped to the game's
@@ -488,18 +556,32 @@ end
 
 --- weights for a spec at a level (RestedXP's, or the Holy set): for gear swap and level 60 lists
 function R.SpecWeights(spec, level)
-    if spec == "Holy" then return R.HolyWeights() end
     local _, class = UnitClass("player")
+    if spec == "Holy" and class == "PALADIN" then return R.HolyWeights() end
     local className = class and (class:sub(1, 1) .. class:sub(2):lower()) or ""
-    level = level or UnitLevel("player")
-    local best, rank
-    for _, w in pairs(R.StatWeightSets()) do
-        if w.Class == className and (w.MIN_LEVEL or 0) <= level and level <= (w.MAX_LEVEL or 60) then
-            local r = ((w.Spec == spec) and 0 or 2) + ((w.Kind == "Speedrun") and 0 or 1)
-            if not rank or r < rank then best, rank = w, r end
-        end
-    end
-    return best
+    return R.PickWeights(spec, className, level or UnitLevel("player"))
+end
+
+-- an error inside a scoring run must not break the list it is for, but it must not vanish either: once per error, to the game's handler
+local toldErr = {}
+local function complain(err)
+    err = tostring(err)
+    if toldErr[err] then return end
+    toldErr[err] = true
+    R.err = R.err or err
+    if geterrorhandler then pcall(geterrorhandler(), err) end
+end
+
+--- run fn as if you were level 60: gear for later is judged by what you can wear then (plate at 40, two weapons at 20)
+local asLevel
+local function myLevel() return asLevel or UnitLevel("player") end
+function R.At60(fn, ...)
+    local before = asLevel
+    asLevel = R.TargetLevel and R.TargetLevel() or 60
+    local ok, a, b, c, d, e = pcall(fn, ...)
+    asLevel = before
+    if ok then return a, b, c, d, e end
+    complain(a)
 end
 
 --- run fn with these weights instead of yours (and no armor-type limits), then put yours back
@@ -510,6 +592,7 @@ function R.WithWeights(w, fn, ...)
     local ok, a, b, c, d, e = pcall(fn, ...)
     override = before
     if ok then return a, b, c, d, e end
+    complain(a)
 end
 
 function R.Weights()
@@ -529,15 +612,7 @@ function R.Weights()
     local key = (class or "") .. (spec or "") .. lvl .. sig .. mult .. tostring(R.WantsHeavy()) .. sdw
     if key == weightKey then return weightCache end
     local className = class and (class:sub(1, 1) .. class:sub(2):lower()) or ""
-    local best, bestRank
-    if class == "PALADIN" and spec == "Holy" then bestRank, best = -1, R.HolyWeights() end
-    for name, w in pairs(W) do
-        if w.Class == className and (w.MIN_LEVEL or 0) <= lvl and lvl <= (w.MAX_LEVEL or 60) then
-            -- prefer your spec, then the speedrun weights (leveling), then anything for your class
-            local rank = ((w.Spec == spec) and 0 or 2) + ((w.Kind == "Speedrun") and 0 or 1)
-            if not bestRank or rank < bestRank then best, bestRank = w, rank end
-        end
-    end
+    local best = class == "PALADIN" and spec == "Holy" and R.HolyWeights() or R.PickWeights(spec, className, lvl)
     if best then
         -- a copy: RestedXP's own table is never changed
         local copy = {}
@@ -563,7 +638,7 @@ local WEAPONS = {   -- weapon subclasses each class can use (Classic)
     WARRIOR = { [0] = 1, 1, 2, 3, 4, 5, 6, 7, 8, [10] = 1, [13] = 1, [15] = 1, [16] = 1, [18] = 1 },
     PALADIN = { [0] = 1, 1, [4] = 1, [5] = 1, [6] = 1, [7] = 1, [8] = 1 },
     HUNTER = { [0] = 1, 1, 2, 3, [6] = 1, [7] = 1, [8] = 1, [10] = 1, [13] = 1, [15] = 1, [16] = 1, [18] = 1 },
-    ROGUE = { [2] = 1, [3] = 1, [4] = 1, [7] = 1, [13] = 1, [15] = 1, [16] = 1, [18] = 1 },
+    ROGUE = { [0] = 1, [2] = 1, [3] = 1, [4] = 1, [7] = 1, [13] = 1, [15] = 1, [16] = 1, [18] = 1 },
     PRIEST = { [4] = 1, [10] = 1, [15] = 1, [19] = 1 },
     SHAMAN = { [0] = 1, 1, [4] = 1, [5] = 1, [10] = 1, [13] = 1, [15] = 1 },
     MAGE = { [7] = 1, [10] = 1, [15] = 1, [19] = 1 },
@@ -577,8 +652,10 @@ local ARMOR = {     -- the heaviest armor each class wears: 1 cloth, 2 leather, 
 local SHIELD = { WARRIOR = true, PALADIN = true, SHAMAN = true }
 local RELIC = { PALADIN = 7, DRUID = 8, SHAMAN = 9 }
 
+local canDual
 function R.CanUse(classID, subClassID, equipLoc)
     local _, class = UnitClass("player")
+    if equipLoc == "INVTYPE_WEAPONOFFHAND" and not canDual(class) then return false end     -- needs Dual Wield
     if classID == 2 then return WEAPONS[class] and WEAPONS[class][subClassID] ~= nil end
     if classID == 4 then
         if subClassID == 0 then return true end                      -- rings, necks, trinkets, held items
@@ -587,7 +664,7 @@ function R.CanUse(classID, subClassID, equipLoc)
         if equipLoc == "INVTYPE_CLOAK" then return true end
         local a = ARMOR[class]
         if not a then return true end
-        local maxArmor = (UnitLevel("player") >= 40) and a[2] or a[1]
+        local maxArmor = (myLevel() >= 40) and a[2] or a[1]
         if subClassID > maxArmor then return false end
         -- a melee spec that wants its heaviest armor (Settings): nothing lighter for body slots
         if R.WantsHeavy() and maxArmor >= 3 then return subClassID == maxArmor end
@@ -599,7 +676,14 @@ end
 -- ------------------------------------------------------------------ scoring ---
 local scoreCache = {}
 function R.ClearScores() wipe(scoreCache) end
-function R.ItemScore(link)
+local DPS = "ITEM_MOD_DAMAGE_PER_SECOND_SHORT"
+R.OFFHAND_DPS = 0.5           -- a weapon in the off hand does half its damage
+function R.ItemScore(link, offhand)
+    if offhand and link then
+        local s, w, stats = R.ItemScore(link), R.Weights(), GetStats(link)
+        local dps = s and w and stats and type(w[DPS]) == "number" and stats[DPS]
+        return dps and s - (1 - R.OFFHAND_DPS) * w[DPS] * dps or s
+    end
     if not link then return 0 end
     local w = R.Weights()
     if not w then return nil end
@@ -631,13 +715,24 @@ local SLOTS = {
     INVTYPE_RANGED = { 18 }, INVTYPE_RANGEDRIGHT = { 18 }, INVTYPE_THROWN = { 18 }, INVTYPE_RELIC = { 18 },
 }
 local DUAL = { WARRIOR = true, ROGUE = true, HUNTER = true }
+-- can this character hold two weapons yet? The spell itself, or already doing it, or a class that learns it and past the level
+-- Classic teaches it (rogue 10, warrior and hunter 20; not confirmed for Forever, so it only ever opens the slot, never closes it)
+function canDual(class)
+    if DUAL[class] and myLevel() >= (class == "ROGUE" and 10 or 20) then return true end
+    local known = rawget(_G, "IsPlayerSpell") or rawget(_G, "IsSpellKnown")
+    if known then local ok, k = pcall(known, 674) if ok and k then return true end end
+    local off = GetInventoryItemLink("player", 17)
+    local loc = off and select(9, GetInfo(off))
+    return loc == "INVTYPE_WEAPON" or loc == "INVTYPE_WEAPONOFFHAND"
+end
+function R.CanDual() local _, class = UnitClass("player") return canDual(class) end
 
 --- the item in a slot and its score: score is nil while the game hasn't loaded that item's stats yet
 --- (right after login), so it can't be mistaken for an empty slot or a worthless item
 local function worn(slot)
     local link = GetInventoryItemLink("player", slot)
     if not link then return nil, 0 end
-    local s = R.ItemScore(link)
+    local s = R.ItemScore(link, slot == 17)
     if not s and C_Item and C_Item.RequestLoadItemDataByID then
         local id = tonumber(link:match("item:(%d+)"))
         if id then pcall(C_Item.RequestLoadItemDataByID, id) end
@@ -657,7 +752,8 @@ function R.CompareToWorn(link)
     if not new then return nil, "loading" end
     local _, class = UnitClass("player")
     local list = slots
-    if equipLoc == "INVTYPE_WEAPON" and DUAL[class] then list = { 16, 17 } end
+    if equipLoc == "INVTYPE_WEAPON" and canDual(class) then list = { 16, 17 } end
+    local newOff = R.ItemScore(link, true)
     local bestRatio, bestSlot, bestGain, bestEmpty
     -- with a two-hander in your hands the off hand isn't empty, it's taken: a shield or off-hand item can't be told
     -- apart from a whole weapon swap here, so it is left out (never junk, never a buy)
@@ -673,8 +769,9 @@ function R.CompareToWorn(link)
         end
         if wl and not old then return nil, "loading" end              -- what you wear isn't loaded yet: ask again later
         old = old or 0
-        local ratio = (not wl) and 10 or (old > 0 and new / old or (new > 0 and 10 or 1))
-        if not bestRatio or ratio > bestRatio then bestRatio, bestSlot, bestGain, bestEmpty = ratio, slot, new - old, not wl end
+        local v = slot == 17 and newOff or new
+        local ratio = (not wl) and 10 or (old > 0 and v / old or (v > 0 and 10 or 1))
+        if not bestRatio or ratio > bestRatio then bestRatio, bestSlot, bestGain, bestEmpty = ratio, slot, v - old, not wl end
       end
     end
     if not bestRatio then return nil, "two-hander" end
@@ -706,11 +803,20 @@ function R.TotalScore()
     if complete then totalCache = t end                  -- don't keep a total missing items still loading
     return t
 end
+--- the same total, worked out fresh (for other weights than your own, which must not land in the kept total)
+function R.TotalScoreNow()
+    local t = 0
+    for slot = 1, 18 do
+        if slot ~= 4 then local _, s = worn(slot) t = t + (s or 0) end
+    end
+    return t
+end
 local tev = CreateFrame("Frame")
 tev:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
 tev:RegisterEvent("PLAYER_LEVEL_UP")
 tev:RegisterEvent("CHARACTER_POINTS_CHANGED")
 tev:SetScript("OnEvent", function() totalCache = nil end)
+R.SpecChanged = function() weightKey = nil wipe(scoreCache) totalCache = nil end
 
 --- what an item would replace and why it scores as it does:
 --- returns the worn links (1 or 2 for a two-hander), and lines { name, change, points } sorted by points

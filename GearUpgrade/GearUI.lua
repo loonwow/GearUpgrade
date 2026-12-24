@@ -82,7 +82,7 @@ local function makeRows(parent, n, anchor, gap)
         r:SetScript("OnLeave", function() GameTooltip:Hide() end)
         r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
         r:SetScript("OnClick", function(self, button)
-            if self.link and IsModifiedClick and IsModifiedClick("CHATLINK") then ChatEdit_InsertLink(self.link) return end
+            if self.link and IsModifiedClick and IsModifiedClick("CHATLINK") and ChatEdit_InsertLink then ChatEdit_InsertLink(self.link) return end
             if self.link and IsAltKeyDown and IsAltKeyDown() and R.AddToCompare then R.AddToCompare(self.link) return end
             if self.onClick then self.onClick(self, button) end
         end)
@@ -445,11 +445,11 @@ local function renderSwap()
     local mine, other = R.MySpec and R.MySpec(), R.OtherSpec and R.OtherSpec()
     local n = 0
     local function section(spec, title)
-        local list, hasBank = R.SwapList(spec)
+        local list, hasBank, _, loading = R.SwapList(spec)
         n = n + 1
         if n > #gearRows then return end
         local h = gearRows[n]
-        setRow(h, nil, GOLD .. title .. "|r", "", #list == 0 and "|cff33ff33nothing to change|r" or format("%d change%s", #list, #list > 1 and "s" or ""))
+        setRow(h, nil, GOLD .. title .. "|r", "", loading and "|cffffaa33loading items...|r" or #list == 0 and "|cff33ff33nothing to change|r" or format("%d change%s", #list, #list > 1 and "s" or ""))
         if type(h.vs) == "table" then h.vs:Hide() h.vsArrow:Hide() end
         for _, c in ipairs(list) do
             n = n + 1
@@ -570,7 +570,8 @@ renderGear = function()
     -- the far-off pieces
     local FOLD_DEFAULT = { save = true, later = true }
     local function isFolded(kind)
-        local f = db().gearFold and db().gearFold[kind]
+        local f
+        if type(db().gearFold) == "table" then f = db().gearFold[kind] end
         if f == nil then return FOLD_DEFAULT[kind] or false end
         return f
     end
@@ -588,7 +589,7 @@ renderGear = function()
             h.left:SetPoint("LEFT", h.icon, "LEFT", 0, 0)
             h.headerRow = true
             h.onClick = function()
-                db().gearFold = db().gearFold or {}
+                if type(db().gearFold) ~= "table" then db().gearFold = {} end
                 db().gearFold[fk] = not isFolded(fk)
                 renderGear()
             end
@@ -662,7 +663,7 @@ ticker:SetScript("OnUpdate", function(_, dt)
     if gearAcc < 1 or not panel:IsShown() then return end
     gearAcc = 0
     local scanning = (R.GearScan and R.GearScan.state == "scanning") or ((db().gearMode == "60" or db().gearMode == "plan") and R.Prep and R.Prep.state == "scanning")
-    if R.Prep and R.Prep.wantAH and R.GearScan.state == "done" then R.Prep.wantAH = false R.PrepStart() end
+    if R.GearDone and R.GearScan.state == "done" then R.GearDone() end
     if scanning then pcall(renderGear) end
 end)
 

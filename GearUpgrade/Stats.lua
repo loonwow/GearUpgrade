@@ -19,6 +19,7 @@ local function db()
     GearUpgradeCharDB = GearUpgradeCharDB or {}
     local s = GearUpgradeCharDB.stats
     if not s then s = { samples = {} } GearUpgradeCharDB.stats = s end
+    if type(s.samples) ~= "table" then s.samples = {} end
     return s
 end
 
@@ -33,6 +34,7 @@ end
 local function stat(i) local _, eff = UnitStat("player", i) return eff or 0 end
 local function snapshot()
     local base, pos, neg = UnitAttackPower("player")
+    if issecretvalue and (issecretvalue(base) or issecretvalue(pos) or issecretvalue(neg)) then return nil end   -- hidden right now: no sums with it
     return {
         str = stat(1), agi = stat(2), sta = stat(3), int = stat(4), spi = stat(5),
         mana = UnitPowerMax("player", 0) or 0, hp = UnitHealthMax("player") or 0,
@@ -52,6 +54,7 @@ end
 local function measure()
     if InCombatLockdown() then return end
     local now = snapshot()
+    if not now then return end
     -- skip anything that can be secret to addons on this client
     for _, v in pairs(now) do if issecretvalue and issecretvalue(v) then return end end
     local p = last

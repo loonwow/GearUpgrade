@@ -24,11 +24,10 @@ end
 R.Money, R.Short = money, short
 R.MarkDirty = function() end        -- (the shopping list asks the main window to redraw: nothing to do here)
 
-local function say(s) print("|cffffd100GearUpgrade:|r " .. s) end
+local function say(s) print("|cfff2c14eGearUpgrade:|r " .. s) end
 
 -- ----------------------------------------------------------------- slash ---
 SLASH_GEARUPGRADE1 = "/gearup"
-SLASH_GEARUPGRADE2 = "/gu"
 SlashCmdList.GEARUPGRADE = function(msg)
     local rest = (msg or ""):lower()
     local d = db()
@@ -36,7 +35,7 @@ SlashCmdList.GEARUPGRADE = function(msg)
     if cmd == "help" then
         say("/gearup - show or hide the window     /gearup buy | 60 | plan | swap - open a view     /gearup compare - the compare window")
         say("/gearup budget 25 - spend at most 25g     /gearup reserve 10 - keep 10g back     /gearup offspec 5 - other spec cheap buys budget")
-        say("/gearup unhide - bring back hidden items     /gearup shop - the auction house shopping list on or off     /gearup minimap - the minimap button on or off     /gearup weights - choose where stat weights come from")
+        say("/gearup value 5 - at most 5g for each 1% an item adds     /gearup unhide - bring back hidden items     /gearup shop - the auction house shopping list on or off     /gearup minimap - the minimap button on or off     /gearup weights - choose where stat weights come from")
         return
     end
     if rest:find("unhide") then R.GearUnhideAll() say("every hidden gear item is back in the list") end
@@ -60,10 +59,18 @@ SlashCmdList.GEARUPGRADE = function(msg)
         if R.GearStart then R.GearStart() end
         return
     end
+    if cmd == "value" then
+        local v = tonumber(rest:match("value%s+([%d%.]+)"))
+        d.gearGoldPerPct = (v and v > 0) and v or nil
+        say(format("an upgrade may cost up to %.1fg for each 1%% it adds", R.GearGoldPerPct()))
+        if R.GearChanged then R.GearChanged() end
+        return
+    end
+    if cmd == "stats" then R.StatReport(say) return end
     if cmd == "minimap" then d.noMinimap = not d.noMinimap if R.UpdateMinimap then R.UpdateMinimap() end say("minimap button " .. (d.noMinimap and "off" or "on")) return end
     if cmd == "compare" then
         local links = {}
-        for l in (msg or ""):gmatch("|c%x+|Hitem:.-|h.-|h|r") do links[#links + 1] = l end
+        for l in (msg or ""):gmatch("|H(item:[^|]+)|h") do links[#links + 1] = l end
         R.ShowCompare(links[1], links[2])
         return
     end

@@ -1,3 +1,12 @@
+## GearUpgrade 0.4.1 (not yet tested in game)
+Fixes from a review. After updating, restart the game fully (there are new files).
+- Swap view: no more moving rings or trinkets back and forth for no gain, better two-hander vs one-hander plus off-hand choices, and it waits for items that are still loading.
+- Buy view and shopping list: an item you bought counts even if you wear it in the other ring or trinket slot. The "Find all" button is gone, so each search is one click.
+- Stat weights: spell hit and spell crit now count for casters and healers.
+- Talents are read the way WoW Forever stores them.
+- Quest rewards that load late now show up, and damaged saved settings no longer cause errors.
+- Fixed an error that could appear when clicking in combat.
+
 ## GearUpgrade 0.4.0 (not yet tested in game)
 - Built-in quest reward list: rewards show before you have opened the quest, including higher-level quests you could get help with.
 - New Plan view: the best item and enchant or armor kit for every slot at your target level.
