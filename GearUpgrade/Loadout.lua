@@ -29,7 +29,7 @@ function R.HitNow()
         local ok, v = pcall(GetHitModifier)
         if ok and type(v) == "number" and not (issecretvalue and issecretvalue(v)) then
             if GetCombatRatingBonus then
-                local okR, r = pcall(GetCombatRatingBonus, _G.CR_HIT_MELEE or 6)
+                local okR, r = pcall(GetCombatRatingBonus, R.ShootsNow() and (_G.CR_HIT_RANGED or 7) or _G.CR_HIT_MELEE or 6)
                 if okR and type(r) == "number" and not (issecretvalue and issecretvalue(r)) then v = v + r end
             end
             return v
@@ -51,18 +51,32 @@ local SKILL_NAME = { [0] = "Axes", [1] = "Two-Handed Axes", [2] = "Bows", [3] = 
     [5] = "Two-Handed Maces", [6] = "Polearms", [7] = "Swords", [8] = "Two-Handed Swords", [10] = "Staves",
     [13] = "Fist Weapons", [15] = "Daggers", [16] = "Thrown", [18] = "Crossbows", [19] = "Wands" }
 
---- main-hand weapon skill: rank, max, skill name, main-hand item id (nil when the game doesn't say)
+--- a hunter with a bow, gun or crossbow: that is the weapon that has to hit, not the axe or staff on the back
+function R.ShootsNow()
+    local _, class = UnitClass("player")
+    return class == "HUNTER" and GetInventoryItemID and GetInventoryItemID("player", 18) and true or false
+end
+--- the skill of the weapon you fight with (main hand; a hunter's bow or gun): rank, max, skill name, main-hand item id (nil when the game doesn't say)
 function R.WeaponSkill()
-    local id = GetInventoryItemID and GetInventoryItemID("player", 16)
+    local id = GetInventoryItemID and GetInventoryItemID("player", R.ShootsNow() and 18 or 16)
     local name = "Unarmed"
     if id then
         local info = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
         local ok, _, _, _, _, _, classID, subID = pcall(info, id)
         if ok and classID == 2 and SKILL_NAME[subID] then name = SKILL_NAME[subID] end
     end
-    if not (GetNumSkillLines and GetSkillLineInfo) then return nil, nil, name, id end
-    for i = 1, GetNumSkillLines() do
-        local ok, sName, isHeader, _, rank, temp, mod, maxRank = pcall(GetSkillLineInfo, i)
+    -- Forever: C_SkillInfo, which answers with a table; older clients: the plain functions
+    local S = rawget(_G, "C_SkillInfo")
+    local count = S and S.GetNumSkillLines or rawget(_G, "GetNumSkillLines")
+    local read = S and S.GetSkillLineInfo or rawget(_G, "GetSkillLineInfo")
+    if not (count and read) then return nil, nil, name, id end
+    local okN, n = pcall(count)
+    for i = 1, okN and tonumber(n) or 0 do
+        local ok, sName, isHeader, _, rank, temp, mod, maxRank = pcall(read, i)
+        if ok and type(sName) == "table" then
+            local t = sName
+            sName, isHeader, rank, temp, mod, maxRank = t.name, t.isHeader, t.rank, t.tempPoints, t.modifier, t.maxRank
+        end
         if ok and not isHeader and sName == name then
             return (rank or 0) + (temp or 0) + (mod or 0), maxRank, name, id
         end

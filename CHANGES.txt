@@ -1,3 +1,7 @@
+## GearUpgrade 0.4.2 (not yet tested in game)
+- Hunters: hit and weapon skill are now judged by your bow or gun, not the melee weapon.
+- Weapon skill is now read the way WoW Forever stores it, so weapon skill warnings can show.
+
 ## GearUpgrade 0.4.1 (not yet tested in game)
 Fixes from a review. After updating, restart the game fully (there are new files).
 - Swap view: no more moving rings or trinkets back and forth for no gain, better two-hander vs one-hander plus off-hand choices, and it waits for items that are still loading.
