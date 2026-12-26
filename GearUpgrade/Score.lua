@@ -56,42 +56,15 @@ function R.RatingPerPct(key, link, value)
 end
 
 -- what +1 spell damage is worth to a melee paladin next to +1 attack power. RestedXP says 0.17 (Classic).
--- Worked out from your own fights (ManaLog, level 44+, hits per second of each ability) and the spell power share
--- each ability gets (Holy Strike 43%, Seal of Command 29%, Consecration 9.5% a tick, Judgement of Command 43%,
--- Hammer of Wrath 29%, Seal of Righteousness 12%, Judgement of Righteousness 50%, Exorcism 43%):
---   +1 spell damage = about 0.076 damage a second; +1 attack power (white hits, Holy Strike, Seal of Command,
---   which are weapon-based) = about 0.053. Ratio ~1.4, before spell misses and Consecration's mana cost: 0.8 here.
+-- A general estimate from Classic and Forever spell power shares (Holy Strike 43%, Seal of Command 29%, Judgement of
+-- Command 43%), with Holy Strike used every 6 seconds, a judgement every 10, Seal of Command at 7 a minute and a
+-- 3.5 speed two-hander: +1 spell damage adds about 1.3 times what +1 attack power does. Only 60% of that is
+-- counted, for spell misses and mana cost: 0.8. The setting changes it.
 R.SPELLDMG_DEFAULT = 0.8
-
--- From ManaLog's export (abilities: hits a second for each ability) this works out the same ratio as above for
--- you: damage a second from +1 spell damage / from +1 attack power. Spell power share of each ability (Classic and
--- Forever figures); weapon-based hits gain attack power / 14 x weapon speed, and white hits lose some to armor.
-local SP_SHARE = { ["Seal of Command"] = 0.29, ["Holy Strike"] = 0.429, ["Judgement of Command"] = 0.429,
-    ["Hammer of Wrath"] = 0.35, ["Seal of Righteousness"] = 0.12, ["Exorcism"] = 0.429, ["Consecration"] = 0.095,
-    ["Judgement of Righteousness"] = 0.5, ["Holy Shock"] = 0.429 }
-local AP_SHARE = { Melee = 0.75, ["Holy Strike"] = 1, ["Seal of Command"] = 0.7 }     -- 0.75: armor takes a quarter off white hits
-local SD_CAUTION = 0.6      -- the estimate ignores spell misses, mana cost and uncertain shares: only count this much of it
-local sdKey, sdVal
 function R.SpellDmgWeight()
     local d = GearUpgradeDB
     if d and d.spellDmgW then return d.spellDmgW, "your setting" end
-    local ml = GearUpgrade_ManaLog_unused
-    local ab = ml and ml.formatVersion == 1 and type(ml.abilities) == "table" and ml.abilities
-    if not (ab and (tonumber(ml.fightSeconds) or 0) >= 300) then return R.SPELLDMG_DEFAULT, "default" end
-    local mh = GetInventoryItemLink and GetInventoryItemLink("player", 16)
-    local key = tostring(mh) .. ":" .. tostring(ml.generated)
-    if key == sdKey then return sdVal, "ManaLog" end
-    local speed = (mh and R.WeaponSpeed and R.WeaponSpeed(mh)) or 3.3
-    local sp, ap = 0, 0
-    for name, a in pairs(ab) do
-        local hps = type(a) == "table" and tonumber(a.hitsPerSec) or 0
-        if SP_SHARE[name] then sp = sp + hps * SP_SHARE[name] end
-        if AP_SHARE[name] then ap = ap + hps * AP_SHARE[name] * speed / 14 end
-    end
-    if sp <= 0 or ap <= 0 then return R.SPELLDMG_DEFAULT, "default" end
-    local w = math.max(0.2, math.min(1.5, sp / ap * SD_CAUTION))
-    sdKey, sdVal = key, w
-    return w, "ManaLog"
+    return R.SPELLDMG_DEFAULT, "default"
 end
 local mySpec                                  -- defined further down (talent points per tree)
 local override                                -- weights used instead of yours while R.WithWeights runs
@@ -100,8 +73,8 @@ local function mySpecKey() return tostring((mySpec())) end
 
 -- ------------------------------------------------------------- weapon speed ---
 -- For Ret, Holy Strike and Seal of Command hit for the weapon's damage per swing, so a slower weapon with
--- the same DPS does more damage. The share of your damage that works this way comes from ManaLog
--- (your own logs) when it has it; otherwise 30%. A weapon of speed S then counts as
+-- the same DPS does more damage. About 30% of the damage is taken to work this way.
+-- A weapon of speed S then counts as
 --   DPS x (1 + share x (S / 3.0 - 1))
 -- so a 3.6 two-hander with that share counts as 6% more DPS than its tooltip, a 2.4 one as 6% less.
 R.SPEED_REFERENCE = 3.0
@@ -112,9 +85,7 @@ local speedCache = {}
 function R.SpeedShare()
     local spec = mySpec()
     if not (spec and SPEED_SPECS[spec]) then return nil end
-    local ml = GearUpgrade_ManaLog_unused
-    local v = ml and tonumber(ml.speedShare)
-    return (v and v > 0.05 and v < 0.9) and v or R.SPEED_SHARE_DEFAULT
+    return R.SPEED_SHARE_DEFAULT
 end
 
 --- weapon speed from the item's tooltip ("Speed 3.60"), cached
@@ -305,41 +276,22 @@ function R.ArmorMult()
 end
 
 -- ------------------------------------------------------------------ Holy ---
--- RestedXP has no Holy Paladin weights, only Retribution. These are built from your own healing in ManaLog
--- , in units of "+1 healing":
---   +1 healing  = heals a minute x the share of +healing each heal gets x what isn't overheal
---   1% crit     = half a heal more on 1% of heals (crits heal 150%), plus Illumination's mana back
---   1 mp5       = 12 mana a minute;  1 Spirit = Spirit regen while casting 70% of the time (Reverence 30%)
---   1 Intellect = 15 mana to your pool (it matters in the fights that drain you) plus a little crit
--- Mana turns into healing at your healing per mana (ManaLog's export when it has it).
-R.HOLY = {
-    healing_pm = 5952,         -- effective healing a minute
-    plus_healing_pm = 5.2,     -- healing a minute from +1 healing (Classic coefficients on your spell mix, 6.6% overheal)
-    crit_mana_pm = 14.8,       -- Illumination mana a minute per 1% crit
-    spirit_mana_pm = 3.05,     -- mana a minute per Spirit
-    heal_per_mana = 2.25,
-    dry_share = 0.185,         -- share of fights that took you below 10% mana
-    fight_minutes = 0.70,
-    int_per_crit = 54,
-}
+-- RestedXP has no Holy Paladin weights, only Retribution. These are general, rounded estimates in units of
+-- "+1 healing", not measured. They follow the order published WoW Forever guides give (healing, Intellect, crit,
+-- mana per 5, Spirit). For numbers of your own, use Pawn or Custom in the Weights window.
+R.HOLY = { crit = 10, mp5 = 2, int = 0.8, spirit = 0.4, stamina = 0.3 }     -- crit: per 1%
 function R.HolyWeights()
     local h = R.HOLY
-    local ml = GearUpgrade_ManaLog_unused
-    local hpm = (ml and tonumber(ml.healPerMana) and ml.healPerMana > 0.5) and ml.healPerMana or h.heal_per_mana
-    local unit = h.plus_healing_pm
-    local crit = (h.healing_pm * 0.01 * 0.5 + h.crit_mana_pm * hpm) / unit
-    local mp5 = 12 * hpm / unit
-    local int = (15 * h.dry_share / h.fight_minutes * hpm) / unit + crit / h.int_per_crit
     local per = R.RatingPerPct and R.RatingPerPct("ITEM_MOD_CRIT_RATING_SHORT") or 14
     return {
-        Title = ml and ml.healPerMana and "Holy (from your ManaLog healing)" or "Holy (GearUpgrade estimate)", Spec = "Holy", Kind = "Healer", Class = "Paladin",
+        Title = "Holy (GearUpgrade estimate)", Spec = "Holy", Kind = "Healer", Class = "Paladin",
         ITEM_MOD_SPELL_HEALING_DONE = 1, STAT_SPELLDAMAGE = 1, ITEM_MOD_SPELL_POWER_SHORT = 1,
-        ITEM_MOD_CRIT_RATING_SHORT = crit,                 -- in % (converted from rating first)
-        ITEM_MOD_CRIT_SPELL_RATING_SHORT = crit / per,     -- left as rating: weight per rating point
-        ITEM_MOD_POWER_REGEN0_SHORT = mp5,
-        ITEM_MOD_SPIRIT_SHORT = h.spirit_mana_pm * hpm / unit,
-        ITEM_MOD_INTELLECT_SHORT = int,
-        ITEM_MOD_STAMINA_SHORT = 0.3,                      -- staying alive still matters a little
+        ITEM_MOD_CRIT_RATING_SHORT = h.crit,               -- in % (converted from rating first)
+        ITEM_MOD_CRIT_SPELL_RATING_SHORT = h.crit / per,   -- left as rating: weight per rating point
+        ITEM_MOD_POWER_REGEN0_SHORT = h.mp5,
+        ITEM_MOD_SPIRIT_SHORT = h.spirit,
+        ITEM_MOD_INTELLECT_SHORT = h.int,
+        ITEM_MOD_STAMINA_SHORT = h.stamina,                -- staying alive still matters a little
         RESISTANCE0_NAME = 0.01,
         -- heals can't miss: hit, Strength, Agility, attack power and weapon damage are worth nothing here
     }
@@ -348,7 +300,7 @@ end
 -- ------------------------------------------------------------ built-in weights ---
 -- Used only without RestedXP (it brings its own). GearUpgrade's own rough estimates, per class and spec, with the
 -- main stat at 1: crit and hit are per 1%, weapon DPS per point, armor per point. They're starting points, not
--- measured; your own stat checks (Stats.lua) and ManaLog data adjust them the same way they adjust RestedXP's.
+-- measured; your own stat checks (Stats.lua) adjust them the same way they adjust RestedXP's.
 local function set(class, spec, t, leveling)
     t.Class, t.Spec, t.Kind, t.MIN_LEVEL, t.MAX_LEVEL = class, spec, leveling and "Speedrun" or "Builtin", 1, 60
     t.Title = spec .. " (GearUpgrade estimate)"

@@ -2,7 +2,6 @@
 --
 -- RestedXP's weights assume Classic's conversions (15 mana per Intellect, 10 health per Stamina, 2 attack power per
 -- Strength for most melee). Forever may differ, so the real values are worked out here (best source first):
---   * from your combat logs, through ManaLog's export, when its many comparisons agree closely;
 --   * from the game itself where it tells addons (crit per Agility, spell crit per Intellect);
 --   * from your own changes: whenever a stat changes out of combat (new gear, a buff), the change in mana divided by
 --     the change in Intellect is what one Intellect is worth - the same for health, attack power and crit. The median
@@ -73,18 +72,10 @@ function R.StatValues()
     local s = db().samples
     local _, class = UnitClass("player")
     local out = {}
-    local ml = GearUpgrade_ManaLog_unused and GearUpgrade_ManaLog_unused.stats or {}
     local function put(key, classic)
         local m = median(s[key])
-        local h = ml[key]          -- { value, comparisons, low, high } from your combat logs (ManaLog)
-        if m and #s[key] >= 5 then out[key] = { m, "measured", #s[key] }
-        elseif h and h[2] >= 10 and h[3] and h[4] and (h[4] - h[3]) <= 0.15 * h[1] then
-            out[key] = { h[1], "ManaLog", h[2] }                        -- only when your logs agree with themselves
-        elseif m and #s[key] >= 3 then out[key] = { m, "measured", #s[key] }
-        elseif classic then
-            out[key] = { classic, "Classic", s[key] and #s[key] or 0 }
-            if h then out[key].note = format("ManaLog: %.1f, but uncertain (%.1f to %.1f)", h[1], h[3] or 0, h[4] or 0) end
-        end
+        if m and #s[key] >= 3 then out[key] = { m, "measured", #s[key] }
+        elseif classic then out[key] = { classic, "Classic", s[key] and #s[key] or 0 } end
     end
     put("manaPerInt", CLASSIC.manaPerInt)
     put("hpPerSta", CLASSIC.hpPerSta)
@@ -144,9 +135,7 @@ function R.StatReport(say)
         if e then
             local val = (k == "critPerAgi" or k == "spellCritPerInt") and format("%.4f (1%% per %.1f)", e[1], 1 / e[1])
                         or format("%.2f", e[1])
-            say(format("%s: %s  [%s%s]%s", names[k], val, e[2],
-                (e[2] == "measured" and format(", %d changes", e[3])) or (e[2] == "ManaLog" and format(", %d comparisons", e[3])) or "",
-                e.note and ("  " .. e.note) or ""))
+            say(format("%s: %s  [%s%s]", names[k], val, e[2], e[2] == "measured" and format(", %d changes", e[3]) or ""))
         else
             say(names[k] .. ": not measured yet")
         end

@@ -10,7 +10,6 @@ local format, floor, min, max, abs = string.format, math.floor, math.min, math.m
 local HIT = "ITEM_MOD_HIT_RATING_SHORT"     -- in percent once R.ItemStats has converted the rating
 R.HIT_KEY = HIT
 R.OVERCAP_VALUE = 0.1                       -- hit past the cap keeps 10% of its weight (higher-level mobs, bad luck)
-R.MIN_SWINGS = 300                          -- swings needed before your own miss rate is trusted
 
 local function GetStats(l) return R.ItemStats(l) end    -- crit and hit in percent (Score.lua)
 local function GetInfo(l) return ((C_Item and C_Item.GetItemInfo) or GetItemInfo)(l) end
@@ -92,24 +91,9 @@ function R.MissChance(skill, above)
 end
 
 --- the hit you need to stop missing questing mobs (1 level above you on average), with your weapon skill trained.
---- From your own recent swings (ManaLog) when you have enough with this weapon at full skill; else Classic's numbers.
+--- Uses Classic's numbers.
 function R.HitCap()
     local L = UnitLevel("player")
-    local skill, maxSkill, _, mh = R.WeaponSkill()
-    local trained = (skill and maxSkill) and skill >= maxSkill
-    local m = GearUpgrade_ManaLog_unused and GearUpgrade_ManaLog_unused.melee
-    local w = m and m.level == L and mh and m[mh]
-    if w and trained then
-        local sw, missed = 0, 0
-        for d = 0, 1 do
-            local r = w[d]
-            if r and r[2] then sw = sw + r[2] missed = missed + r[2] * r[1] / 100 end
-        end
-        if sw >= R.MIN_SWINGS then
-            local observed = missed / sw * 100
-            return max(4, min(12, observed + R.HitNow())), format("your recent swings: %.1f%% missed in %d", observed, sw)
-        end
-    end
     local miss = R.MissChance(5 * L, 1)
     return miss, "Classic: mobs 1 level above you, weapon skill trained"
 end

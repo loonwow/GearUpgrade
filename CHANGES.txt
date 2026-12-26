@@ -1,3 +1,7 @@
+## GearUpgrade 0.4.3 (not yet tested in game)
+- Holy Paladin: the built-in stat weights are now simple general estimates. To use your own numbers, pick Pawn or Custom in the Weights window.
+- Removed code that wasn't used.
+
 ## GearUpgrade 0.4.2 (not yet tested in game)
 - Hunters: hit and weapon skill are now judged by your bow or gun, not the melee weapon.
 - Weapon skill is now read the way WoW Forever stores it, so weapon skill warnings can show.
