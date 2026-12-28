@@ -151,9 +151,18 @@ end
 -- --------------------------------------------------------------------------- planning ---
 -- Pick at most one option per slot, total cost within the budget, maximizing
 --   (sum of linear values) + hitValue(your hit + sum of hit changes).
--- Exact dynamic programme over (gold, total hit change). Hit changes are whole percents on Classic items,
+-- Exact dynamic programme over (gold, total hit change). Hit changes are kept as whole percents (swapOf),
 -- so the second dimension stays small.
 local MAX_BUCKETS = 250
+
+-- the plan counts hit in whole percents, but hit on gear is a rating here and often half a percent: the rest goes with the plain value
+-- (rounded away, +0.4% counted for nothing and +0.5% for double)
+local function swapOf(r, wHit, capped)
+    local lin, dh = R.SwapDelta(r.link, r.slot)
+    dh = dh or 0
+    r.dh = floor(dh + 0.5)
+    r.lin = lin and lin + (dh - r.dh) * wHit * (capped and R.OVERCAP_VALUE or 1) or r.gain or 0
+end
 
 local function planSet(bySlot, budget, roundUp)
     local w = R.Weights()
@@ -170,8 +179,7 @@ local function planSet(bySlot, budget, roundUp)
         local opts, mn, mx = {}, 0, 0
         for _, r in ipairs(list) do
             if r.lin == nil then
-                local lin, dh = R.SwapDelta(r.link, r.slot)
-                r.lin, r.dh = lin or r.gain or 0, floor((dh or 0) + 0.5)
+                swapOf(r, wHit, h0 >= cap)
             end
             local c = roundUp and math.ceil(r.cost / unit - 1e-9) or floor(r.cost / unit + 1e-9)
             if c <= B and r.cost <= budget then
@@ -243,8 +251,7 @@ function R.ValueInPlan(plan, key, r)
         if k ~= key then with[#with + 1] = p without[#without + 1] = p end
     end
     if r.lin == nil then
-        local lin, dh = R.SwapDelta(r.link, r.slot)
-        r.lin, r.dh = lin or r.gain or 0, floor((dh or 0) + 0.5)
+        swapOf(r, wHit, h0 >= cap)
     end
     with[#with + 1] = r
     local v1, hitAfter = R.SetValue(with, h0, cap, wHit)

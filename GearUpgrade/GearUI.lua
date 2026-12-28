@@ -295,13 +295,13 @@ local function fillGearRow(row, it, val, kind, priceColor, hitAfter, prefix, hin
         local now = R.HitNow()
         local planHit = R.gearPlan and R.PlanHit(R.gearPlan) or now
         local function hc(h) return h >= cap and "|cff33ff33" or "|cffff7777" end
-        L[#L + 1] = { format("Hit: this item %s%d%%. You: %s%.0f%%|r now, %s%.0f%%|r with %s (need %.1f%% to stop missing)",
-            it.dh > 0 and "+" or "", it.dh, hc(now), now, hc(p.hitAfter or now), p.hitAfter or now,
+        L[#L + 1] = { format("Hit: this item %s%s%%. You: %s%.0f%%|r now, %s%.0f%%|r with %s (need %.1f%% to stop missing)",
+            it.dh > 0 and "+" or "", floor(it.dh * 10 + 0.5) / 10, hc(now), now, hc(p.hitAfter or now), p.hitAfter or now,
             kind == "buy" and "the whole plan" or "this and the plan", cap), 1, 1, 1, true }
         -- the planned items that make up lost hit
         if it.dh < 0 and kind == "buy" then
             local help = {}
-            for _, q in pairs(R.gearPlan or {}) do if q ~= it and (q.dh or 0) > 0 then help[#help + 1] = (q.link or "?") .. format(" +%d%%", q.dh) end end
+            for _, q in pairs(R.gearPlan or {}) do if q ~= it and (q.dh or 0) > 0 then help[#help + 1] = (q.link or "?") .. format(" +%s%%", floor(q.dh * 10 + 0.5) / 10) end end
             if #help > 0 then L[#L + 1] = { "Made up by " .. table.concat(help, ", "), 0.4, 1, 0.4, true } end
         end
         if now >= cap and it.dh > 0 then L[#L + 1] = { "You're already at the cap, so this hit adds little.", 1, 0.8, 0.3, true } end
@@ -398,19 +398,32 @@ local function renderPlan()
     end
     local best = {}
     for _, s in ipairs(R.PrepPicks()) do best[s.slot] = s.items end
+    -- a two-hander takes both hands: plan it, or the best pair, whichever adds more
+    local two, one, off
+    for _, r in ipairs(P.results or {}) do
+        if r.slot == 17 then if not off or r.gain > off.gain then off = r end
+        elseif r.slot == 16 then
+            local _, _, _, _, _, _, _, _, loc = ((C_Item and C_Item.GetItemInfo) or GetItemInfo)(r.link)
+            if loc == "INVTYPE_2HWEAPON" then if not two or r.gain > two.gain then two = r end
+            elseif not one or r.gain > one.gain then one = r end
+        end
+    end
+    local bothHands = two and two.gain > (one and one.gain or 0) + (off and off.gain or 0)
+    if two then best[16] = { bothHands and two or one } end
+    if bothHands then best[17] = nil end
     local n = 0
     local function nextRow() n = n + 1 return gearRows[n] end
     local info = (C_Item and C_Item.GetItemInfo) or GetItemInfo
     for _, slot in ipairs({ 1, 2, 3, 15, 5, 9, 10, 6, 7, 8, 11, 13, 16, 17, 18 }) do
         local it = best[slot] and best[slot][1]
-        local link = it and it.link or GetInventoryItemLink("player", slot)
+        local link = it and it.link or not (bothHands and slot == 17) and GetInventoryItemLink("player", slot) or nil
         local row = nextRow()
         if not row then break end
         local src = it and (it.source or "") or "worn now"
         local short = not it and "|cffa0a0a0worn|r" or (src:match("^Quest") and "|cffffd100quest|r")
             or (src == "Auction house" and "AH") or "|cffa0a0ffdungeon|r"
         setRow(row, link and ((C_Item and C_Item.GetItemIconByID) and C_Item.GetItemIconByID(tonumber(link:match("item:(%d+)")) or 0)),
-            format("%s%-9s|r ", GREY, R.SLOT_NAMES[slot] or "?") .. (link or (GREY .. "empty|r")), "", short, link, src)
+            format("%s%-9s|r ", GREY, R.SLOT_NAMES[slot] or "?") .. (link or (GREY .. (bothHands and slot == 17 and "taken by the two-hander|r" or "empty|r"))), "", link and short or "", link, link and src or nil)
         local ilvl, loc
         if link then
             local _, _, _, level, _, _, _, _, equipLoc = info(link)

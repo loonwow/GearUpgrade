@@ -15,7 +15,10 @@ local function RawStats(l) return ((C_Item and C_Item.GetItemStats) or GetItemSt
 -- else an item's tooltip ("...critical strike by 1%"), else 14.
 local RATING = {
     ITEM_MOD_CRIT_RATING_SHORT = { cr = "CR_CRIT_MELEE", words = { "critical strike by (%d+)%%" } },
-    ITEM_MOD_HIT_RATING_SHORT  = { cr = "CR_HIT_MELEE",  words = { "chance to hit by (%d+)%%", "hit by (%d+)%%" } },
+    ITEM_MOD_HIT_RATING_SHORT  = { cr = "CR_HIT_MELEE",  words = { "chance to hit by (%d+)%%", "hit by (%d+)%%" }, per = 10 },
+    ITEM_MOD_HASTE_RATING_SHORT = { cr = "CR_HASTE_MELEE", words = { "haste by (%d+)%%", "attack speed by (%d+)%%" }, per = 10 },
+    ITEM_MOD_DODGE_RATING_SHORT = { cr = "CR_DODGE", words = { "dodge an attack by (%d+)%%", "dodge by (%d+)%%" }, per = 12 },
+    ITEM_MOD_PARRY_RATING_SHORT = { cr = "CR_PARRY", words = { "parry an attack by (%d+)%%", "parry by (%d+)%%" }, per = 15 },
 }
 R.RATING_DEFAULT = 14
 local perPct, perPctLevel = {}, nil
@@ -35,6 +38,24 @@ local function learnFromTooltip(link, key, value)
     end
 end
 
+-- what the item's tooltip says for this stat in percent (nil: no such line), and whether the tooltip could be read at all
+local function percentOn(link, key)
+    if not (C_TooltipInfo and C_TooltipInfo.GetHyperlink) then return nil, false end
+    local ok, data = pcall(C_TooltipInfo.GetHyperlink, link)
+    local read = false
+    for _, line in ipairs(ok and data and data.lines or {}) do
+        local text = line.leftText
+        if type(text) == "string" and not (issecretvalue and issecretvalue(text)) then
+            read = true
+            for _, pat in ipairs(RATING[key].words) do
+                local pct = tonumber(text:lower():match((pat:gsub("%%d%+", "[%%d%%.]+"))))
+                if pct and pct > 0 then return pct, true end
+            end
+        end
+    end
+    return nil, read
+end
+
 --- rating points per 1% for this stat key (nil if it isn't a rating)
 function R.RatingPerPct(key, link, value)
     local r = RATING[key]
@@ -52,7 +73,7 @@ function R.RatingPerPct(key, link, value)
         end
     end
     if link and value then learnFromTooltip(link, key, value) end
-    return perPct[key] or R.RATING_DEFAULT
+    return perPct[key] or r.per or R.RATING_DEFAULT
 end
 
 -- what +1 spell damage is worth to a melee paladin next to +1 attack power. RestedXP says 0.17 (Classic).
@@ -109,7 +130,7 @@ function R.WeaponSpeed(link)
 end
 
 -- "Reduces chance to be dodged or parried by 1.5%": this client lists it as expertise rating. Read the percent from
--- the tooltip; else assume the Classic rate (each point = 0.25%)
+-- the tooltip; else from the points
 local expCache = {}
 local function expertisePct(link, v)
     if expCache[link] ~= nil then return expCache[link] or nil end
@@ -129,7 +150,7 @@ local function expertisePct(link, v)
         end
     end
     expCache[link] = pct or false
-    return pct or (v * 0.25)
+    return pct or v / 10                    -- (WoW Forever: 10 points make 1%)
 end
 
 local STAT_ALIAS = {
@@ -153,8 +174,11 @@ function R.ItemStats(link)
     for k, v in pairs(raw) do
         if type(v) == "number" and RATING[k] then
             local per = R.RatingPerPct(k, link, v)
-            -- a stat already given in percent (1-5) is left alone; ratings are many times larger
-            out[k] = (v > 6 and per and per > 1) and (v / per) or v
+            -- a small number may be a percent already (as in Classic) or a rating of half a percent: the item's own words tell
+            if v <= 6 and per and per > 1 then
+                local pct, read = percentOn(link, k)
+                out[k] = pct or read and v / per or v
+            else out[k] = per and per > 1 and v / per or v end
         else
             out[k] = v
         end
@@ -574,6 +598,8 @@ function R.Weights()
         copy.QR_WEAPON_SPEED = copy.ITEM_MOD_DAMAGE_PER_SECOND_SHORT
         -- less dodging and parrying (face to face): each 1% turns about as many swings into hits as 1% hit does
         copy.QR_EXPERTISE = copy.ITEM_MOD_HIT_RATING_SHORT or copy.ITEM_MOD_HIT_MELEE_RATING_SHORT
+        -- RestedXP's sets give haste no value (Classic had almost none): 1% faster swings is worth about what 1% crit is
+        if not copy.ITEM_MOD_HASTE_RATING_SHORT then copy.ITEM_MOD_HASTE_RATING_SHORT = copy.ITEM_MOD_CRIT_RATING_SHORT end
         -- a melee paladin: spell damage (and Holy-only spell damage) worth what the setting says
         if class == "PALADIN" and spec ~= "Holy" then
             copy.STAT_SPELLDAMAGE = sdw
@@ -798,7 +824,7 @@ function R.ScoreBreakdown(link, slot)
         if math.abs(diff) > 0.001 then
             local name = _G[k]
             if type(name) ~= "string" or name:find("%%") then name = (k:gsub("^ITEM_MOD_", ""):gsub("_SHORT$", ""):gsub("_", " "):lower()) end
-            if RATING[k] then name = "% " .. (k:find("CRIT") and "crit" or "hit") end
+            if RATING[k] then name = "% " .. (k:match("^ITEM_MOD_(%a+)_RATING") or "hit"):lower() end
             if k == "QR_WEAPON_SPEED" then name = "DPS from weapon speed (Holy Strike, Seal of Command)" end
             if k == "QR_EXPERTISE" then name = "Less dodged and parried (%)" end
             -- the game can list one stat under two names (e.g. arcane resistance): show it once

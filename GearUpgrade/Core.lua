@@ -40,7 +40,8 @@ SlashCmdList.GEARUPGRADE = function(msg)
     end
     if rest:find("unhide") then R.GearUnhideAll() say("every hidden gear item is back in the list") end
     local b = rest:match("budget%s*(%S*)")
-    if b then
+    if b == "" then say(d.gearBudget and format("gear budget: %dg (0 switches it off)", d.gearBudget) or "no gear budget set (all but your reserve)")
+    elseif b then
         d.gearBudget = (tonumber(b) or 0) > 0 and tonumber(b) or nil
         say(d.gearBudget and format("gear budget: %dg", d.gearBudget) or "gear budget off (all but your reserve)")
     end

@@ -1,3 +1,8 @@
+## GearUpgrade 0.4.4 (not yet tested in game)
+- Dodge, parry and haste on gear are now scored per 1%, like crit and hit. Before, items with parry or dodge scored far too high, and haste counted for nothing.
+- Hit from small ratings is counted and shown in half percents.
+- Plan view: a two-hander is no longer listed together with an off-hand item.
+
 ## GearUpgrade 0.4.3 (not yet tested in game)
 - Holy Paladin: the built-in stat weights are now simple general estimates. To use your own numbers, pick Pawn or Custom in the Weights window.
 - Removed code that wasn't used.
